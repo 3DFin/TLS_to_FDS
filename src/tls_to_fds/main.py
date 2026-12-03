@@ -51,7 +51,14 @@ def run_pipeline(
 
     # Pre-flight Checks
     if not input_dir_str:
-        raise ValueError("Input directory is missing from configuration.")
+        # Auto-fallback if all fuel layers provide existing filepaths
+        all_paths = [
+            item.get("filepath") or item.get("filename") for item in fuel_layers
+        ]
+        if all_paths and all(p and Path(p).exists() for p in all_paths):
+            input_dir_str = str(Path(all_paths[0]).parent)
+        else:
+            raise ValueError("Input directory is missing from configuration.")
     if not output_dir_str:
         raise ValueError("Output directory is missing from configuration.")
     if not fuel_layers:
@@ -89,9 +96,31 @@ def run_pipeline(
 
         # Since fuel_layers is a List of Dictionaries, standard .get() applies here
         filename = item.get("filename")
+        filepath = item.get("filepath")
         bulk_density = item.get("bulk_density")
-        path = input_dir / filename
-        log_callback(f"  -> Reading point cloud: {filename}...")
+
+        # Resolve point cloud file location:
+        # 1. Explicit filepath if exists
+        # 2. Filename if exists (absolute or relative to current working directory)
+        # 3. Filename relative to input_dir
+        # 4. Filepath basename relative to input_dir
+        if filepath and Path(filepath).exists():
+            path = Path(filepath)
+        elif filename and Path(filename).exists():
+            path = Path(filename)
+        elif input_dir and filename and (input_dir / filename).exists():
+            path = input_dir / filename
+        elif input_dir and filepath and (input_dir / Path(filepath).name).exists():
+            path = input_dir / Path(filepath).name
+        else:
+            path = (
+                Path(filepath)
+                if filepath
+                else (input_dir / filename if filename else Path("unknown"))
+            )
+
+        display_name = Path(filename).name if filename else Path(str(filepath)).name
+        log_callback(f"  -> Reading point cloud: {display_name}...")
 
         if path.exists():
             try:
@@ -99,7 +128,7 @@ def run_pipeline(
                 las = laspy.read(path)
                 points_extracted = len(las.x)
                 datasets.append(np.vstack((las.x, las.y, las.z)).transpose())
-                filenames.append(filename)
+                filenames.append(display_name)
                 bds.append(bulk_density)
 
                 elapsed = time.time() - start_time
@@ -107,7 +136,7 @@ def run_pipeline(
                     f"     [SUCCESS] Extracted {points_extracted:,} points in {elapsed:.2f} seconds."
                 )
             except Exception as e:
-                log_callback(f"     Error reading {filename}: {e!s}")
+                log_callback(f"     Error reading {display_name}: {e!s}")
         else:
             log_callback(f"Warning: File not found {path}")
 
@@ -116,10 +145,73 @@ def run_pipeline(
         update_progress(0)
         return
 
+    # Extract optional configuration modules early so DTM bounds align with domain origin
+    env_params = io_utils.safe_get(config, "env_params")
+    ground_fuels = io_utils.safe_get(config, "ground_fuels")
+    output_params = io_utils.safe_get(config, "output_params")
+
     # Coordinate Translation to Origin
     update_progress(30)
     log_callback("Normalizing spatial coordinates to the local origin (0,0,0)...")
-    raw_min, _ = spatial_utils.get_global_min_max(datasets)
+    veg_min, veg_max = spatial_utils.get_global_min_max(datasets)
+    raw_min = veg_min.copy()
+
+    dtm_local = None
+    dtm_path = io_utils.safe_get(ground_fuels, "dtm_path", "")
+    if dtm_path and Path(dtm_path).exists():
+        try:
+            from tls_to_fds import litter_models
+
+            dtm_raw = litter_models.load_dtm(dtm_path)
+            if len(dtm_raw) > 0:
+                veg_w = max(1.0, float(veg_max[0] - veg_min[0]))
+                veg_h = max(1.0, float(veg_max[1] - veg_min[1]))
+
+                in_global_xy = float(
+                    np.mean(
+                        (dtm_raw[:, 0] >= veg_min[0] - 2.0)
+                        & (dtm_raw[:, 0] <= veg_max[0] + 2.0)
+                        & (dtm_raw[:, 1] >= veg_min[1] - 2.0)
+                        & (dtm_raw[:, 1] <= veg_max[1] + 2.0)
+                    )
+                )
+                in_local_xy = float(
+                    np.mean(
+                        (dtm_raw[:, 0] >= -2.0)
+                        & (dtm_raw[:, 0] <= veg_w + 2.0)
+                        & (dtm_raw[:, 1] >= -2.0)
+                        & (dtm_raw[:, 1] <= veg_h + 2.0)
+                    )
+                )
+
+                dtm_z_min = float(np.min(dtm_raw[:, 2]))
+                if in_global_xy >= in_local_xy and in_global_xy > 0.0:
+                    if abs(float(veg_min[2]) - dtm_z_min) <= 100.0:
+                        raw_min[2] = min(float(veg_min[2]), dtm_z_min)
+                        dtm_local = dtm_raw[:, :3] - raw_min
+                    else:
+                        dtm_local = np.column_stack(
+                            [
+                                dtm_raw[:, 0] - raw_min[0],
+                                dtm_raw[:, 1] - raw_min[1],
+                                dtm_raw[:, 2] - dtm_z_min,
+                            ]
+                        )
+                else:
+                    dtm_local = dtm_raw[:, :3].copy()
+                    if dtm_z_min < 0.0:
+                        dtm_local[:, 2] -= dtm_z_min
+
+                log_callback(
+                    f"     [DTM TERRAIN] Loaded {len(dtm_local):,} ground points "
+                    f"(local Z: {np.min(dtm_local[:, 2]):.2f} - {np.max(dtm_local[:, 2]):.2f} m)."
+                )
+        except Exception as e:
+            log_callback(
+                f"     [DTM Warning] Could not load DTM file ({dtm_path}): {e}. Using flat ground at Z=0."
+            )
+            dtm_local = None
+
     translated_datasets = [d - raw_min for d in datasets]
 
     # PROGRESS LOOP 2: Voxelization (30% to 70%)
@@ -135,25 +227,73 @@ def run_pipeline(
         layer_cfg = fuel_layers[idx] if idx < len(fuel_layers) else {}
         is_dynamic_bd = io_utils.safe_get(layer_cfg, "dynamic_bd", False)
         nominal_bd = bds[idx]
+        runtime_cfg = (
+            config.get("runtime_config", {}) if isinstance(config, dict) else {}
+        )
+        ref_vox_size = io_utils.safe_get(runtime_cfg, "reference_voxel_size", 0.20)
 
         if is_dynamic_bd:
             sim_coords, bd_array, bd_stats = (
                 spatial_utils.compute_dynamic_voxel_bulk_densities(
-                    d, vox_size, nominal_bd=nominal_bd
+                    d,
+                    vox_size,
+                    nominal_bd=nominal_bd,
+                    reference_voxel_size=ref_vox_size,
                 )
             )
             v_data = sim_coords
             bds[idx] = bd_array
             elapsed = time.time() - start_time
-            log_callback(
-                f"     [DYNAMIC BD] {name}: 2-stage micro-voxelization (1cm) -> {len(v_data):,} sim voxels (P_fl_bar={bd_stats['p_fl_bar']:.1f} micro-voxels/sim-voxel, BD range: {bd_stats['min_bd']:.2f} - {bd_stats['max_bd']:.2f} kg/m³) in {elapsed:.2f}s."
+            ref_info = (
+                f", ref {bd_stats['reference_voxel_size']:.2f}m -> eff mean BD {bd_stats['effective_nominal_bd']:.2f} kg/m³"
+                if abs(bd_stats["effective_nominal_bd"] - nominal_bd) > 1e-3
+                else ""
             )
+            log_callback(
+                f"     [DYNAMIC BD] {name}: 2-stage micro-voxelization (1cm) -> {len(v_data):,} sim voxels (P_fl_bar={bd_stats['p_fl_bar']:.1f} micro-voxels/sim-voxel, BD range: {bd_stats['min_bd']:.2f} - {bd_stats['max_bd']:.2f} kg/m³{ref_info}) in {elapsed:.2f}s."
+            )
+            layer_cfg["voxel_count"] = len(v_data)
+            layer_cfg["dynamic_bd_stats"] = bd_stats
+            layer_cfg["porosity_stats"] = bd_stats
+
+            log_callback(
+                f"     [POROSITY REPORT] {name}: Mean void fraction = {bd_stats['mean_phi'] * 100:.2f}%, "
+                f"Min = {bd_stats['min_phi'] * 100:.2f}% (Packing ratio beta: {bd_stats['min_beta'] * 100:.2f}% - {bd_stats['max_beta'] * 100:.2f}%)."
+            )
+            if bd_stats["pct_under_50"] > 0:
+                log_callback(
+                    f"     [WARNING] {name}: Critical low porosity detected in {bd_stats['pct_under_50']:.1f}% of voxels (phi < 0.50, beta > 50%). "
+                    f"FDS porous drag and radiation formulations may break down; consider modeling solid obstacles or reducing nominal bulk density."
+                )
+            elif bd_stats["pct_under_90"] > 0:
+                log_callback(
+                    f"     [WARNING] {name}: Low porosity detected in {bd_stats['pct_under_90']:.1f}% of voxels (phi < 0.90, beta > 10%). "
+                    f"Vegetative drag and radiation subgrid models may be strained in dense cores."
+                )
         else:
             v_data = vox(d, vox_size, vox_size, with_n_points=False)[0]
             elapsed = time.time() - start_time
             log_callback(
                 f"     [SUCCESS] {name}: Generated {len(v_data):,} voxels in {elapsed:.2f} seconds."
             )
+            layer_cfg["voxel_count"] = len(v_data)
+            layer_cfg["nominal_bd"] = nominal_bd
+            porosity_stats = spatial_utils.compute_porosity_stats(nominal_bd)
+            layer_cfg["porosity_stats"] = porosity_stats
+
+            log_callback(
+                f"     [POROSITY REPORT] {name}: Uniform void fraction = {porosity_stats['mean_phi'] * 100:.2f}% "
+                f"(Packing ratio beta = {porosity_stats['mean_beta'] * 100:.2f}%)."
+            )
+            if porosity_stats["pct_under_50"] > 0:
+                log_callback(
+                    f"     [WARNING] {name}: Critical low porosity detected (phi < 0.50, beta > 50%). "
+                    f"FDS porous obstacle assumptions may break down."
+                )
+            elif porosity_stats["pct_under_90"] > 0:
+                log_callback(
+                    f"     [WARNING] {name}: Low porosity detected (phi < 0.90, beta > 10%)."
+                )
 
         voxels.append(v_data)
 
@@ -164,6 +304,11 @@ def run_pipeline(
 
     # We pull the raw mins/maxs of the translated voxels to build the padding around
     translated_min, translated_max = spatial_utils.get_global_min_max(voxels)
+    if dtm_local is not None and len(dtm_local) > 0:
+        translated_max = translated_max.copy()
+        translated_max[2] = max(
+            float(translated_max[2]), float(np.max(dtm_local[:, 2])) + vox_size
+        )
     domain_params = io_utils.safe_get(config, "domain_params")
 
     # Capture the exact unpadded forest footprint (outer voxel boundaries)
@@ -179,10 +324,20 @@ def run_pipeline(
         translated_min, translated_max, domain_params, vox_size
     )
 
-    # Safely extract the optional FDS configuration modules
-    env_params = io_utils.safe_get(config, "env_params")
-    ground_fuels = io_utils.safe_get(config, "ground_fuels")
-    output_params = io_utils.safe_get(config, "output_params")
+    terrain_z_cont, terrain_z_snap, terrain_obsts = None, None, None
+    if dtm_local is not None and len(dtm_local) > 0:
+        from tls_to_fds import litter_models
+
+        terrain_z_cont, terrain_z_snap = litter_models.interpolate_dtm_to_grid(
+            dtm_local, base_bounds, (vox_size, vox_size, vox_size)
+        )
+        terrain_obsts = litter_models.build_terrain_obstructions(
+            terrain_z_snap, base_bounds, (vox_size, vox_size, vox_size)
+        )
+        log_callback(
+            f"     [DTM TERRAIN] Interpolated surface onto {nx}x{ny} grid "
+            f"({len(terrain_obsts)} coalesced TERRAIN blocks, Z={np.min(terrain_z_snap):.2f}..{np.max(terrain_z_snap):.2f} m)."
+        )
 
     # Dynamic Litter BFM Processing (Model 1 or Model 2)
     litter_active = io_utils.safe_get(ground_fuels, "litter_active", False)
@@ -347,19 +502,33 @@ def run_pipeline(
         props = active_preset.get("Litter", {})
         sv_ratio = props.get("sv_ratio", 6000.0)
 
-        litter_surfs, litter_vents = litter_models.build_litter_bfm_tiles(
-            litter_2d=litter_2d,
-            domain_bounds=base_bounds,
-            voxel_sizes=(vox_size, vox_size, vox_size),
-            litter_depth=litter_depth,
-            litter_moisture=litter_moisture,
-            sv_ratio=sv_ratio,
-            num_bins=num_bins,
-        )
-        elapsed = time.time() - start_time
-        log_callback(
-            f"     [SUCCESS] Discretized dynamic litter into {len(litter_surfs)} BFM classes and {len(litter_vents)} 2D VENT tiles in {elapsed:.2f} seconds."
-        )
+        if "Uniform" in litter_mode:
+            if terrain_z_snap is not None:
+                litter_vents = litter_models.build_terrain_following_vents(
+                    forest_mask_2d,
+                    terrain_z_snap,
+                    base_bounds,
+                    (vox_size, vox_size, vox_size),
+                    surf_id="Synthetic Ground Fuel",
+                )
+                log_callback(
+                    f"     [SUCCESS] Draped Uniform ground fuel across {len(litter_vents)} terrain-following VENT tiles in {time.time() - start_time:.2f} seconds."
+                )
+        else:
+            litter_surfs, litter_vents = litter_models.build_litter_bfm_tiles(
+                litter_2d=litter_2d,
+                domain_bounds=base_bounds,
+                voxel_sizes=(vox_size, vox_size, vox_size),
+                litter_depth=litter_depth,
+                litter_moisture=litter_moisture,
+                sv_ratio=sv_ratio,
+                num_bins=num_bins,
+                terrain_z_snapped=terrain_z_snap,
+            )
+            elapsed = time.time() - start_time
+            log_callback(
+                f"     [SUCCESS] Discretized dynamic litter into {len(litter_surfs)} BFM classes and {len(litter_vents)} 2D VENT tiles in {elapsed:.2f} seconds."
+            )
 
     # Technical File Exports
     update_progress(80)
@@ -388,6 +557,8 @@ def run_pipeline(
         base_voxel=vox_size,
         litter_surfs=litter_surfs,
         litter_vents=litter_vents,
+        terrain_obsts=terrain_obsts,
+        terrain_z_snap=terrain_z_snap,
     )
 
     # PROGRESS LOOP 3: Fortran Exports (85% to 95%)
@@ -464,6 +635,7 @@ def run_pipeline(
             log_callback=log_callback,
             litter_2d=active_litter_2d,
             litter_depth=active_litter_depth,
+            terrain_z=terrain_z_cont,
         )
     except Exception as e:
         log_callback(f"Warning: 3D scene preview generation error: {e}")

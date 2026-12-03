@@ -349,3 +349,45 @@ def test_export_litter_rasters(tmp_path):
     csv_load = np.loadtxt(out_files["csv_load"], delimiter=",")
     assert csv_load.shape == (2, 3)
     np.testing.assert_allclose(csv_load[0], [0.5, 0.75, 1.0])
+
+
+def test_interpolate_dtm_and_terrain_obstructions():
+    from tls_to_fds.litter_models import (
+        build_litter_bfm_tiles,
+        build_terrain_obstructions,
+        interpolate_dtm_to_grid,
+    )
+
+    # Sloped terrain rising from Z=0 at Y=0 to Z=3.0 at Y=3
+    gx, gy = np.meshgrid(np.linspace(0.5, 3.5, 4), np.linspace(0.5, 3.5, 4))
+    dtm_pts = np.column_stack([gx.ravel(), gy.ravel(), gy.ravel() - 0.5])
+
+    domain_bounds = (0.0, 0.0, 0.0, 4.0, 4.0, 10.0)
+    voxel_sizes = (1.0, 1.0, 1.0)
+
+    z_cont, z_snap = interpolate_dtm_to_grid(dtm_pts, domain_bounds, voxel_sizes)
+    assert z_cont.shape == (4, 4)
+    assert z_snap.shape == (4, 4)
+    assert np.min(z_snap) == pytest.approx(0.0)
+    assert np.max(z_snap) == pytest.approx(3.0)
+
+    obsts = build_terrain_obstructions(z_snap, domain_bounds, voxel_sizes)
+    # Row 0 is at z=0 (no OBST), rows 1, 2, 3 produce z=1.0, 2.0, 3.0 OBSTs
+    assert len(obsts) == 3
+    tops = sorted(o["xb"][5] for o in obsts)
+    assert tops == pytest.approx([1.0, 2.0, 3.0])
+    assert all(o["surf_id"] == "TERRAIN" and o["xb"][4] == 0.0 for o in obsts)
+
+    litter_2d = np.full((4, 4), 12.0)
+    surfs, vents = build_litter_bfm_tiles(
+        litter_2d=litter_2d,
+        domain_bounds=domain_bounds,
+        voxel_sizes=voxel_sizes,
+        num_bins=1,
+        terrain_z_snapped=z_snap,
+    )
+    assert len(surfs) == 1
+    assert len(vents) == 4
+    vent_zs = sorted(v["xb"][4] for v in vents)
+    assert vent_zs == pytest.approx([0.0, 1.0, 2.0, 3.0])
+    assert all(v["xb"][4] == v["xb"][5] for v in vents)

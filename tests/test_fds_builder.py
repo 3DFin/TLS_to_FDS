@@ -63,6 +63,118 @@ def test_ember_material_adjustments():
     assert "DENSITY               = 5.0" in bp_embers  # ASH override Mell et al.
 
 
+def test_fuel_block_color_normalization():
+    active_preset = {
+        "Surface layer": {
+            "color": "YELLOW GREEN",
+            "moisture_fraction": 0.15,
+            "sv_ratio": 8000.0,
+            "length": 0.10,
+            "drag": 1.2,
+            "ember_particle": "T",
+        }
+    }
+    layer_config = {
+        "filename": "shrubs.las",
+        "semantic_class": "Surface layer",
+    }
+    block = fds_builder.generate_fuel_block(
+        layer_config, active_preset, env_params=None
+    )
+    assert "COLOR='GREEN YELLOW'" in block
+    assert "COLOR='YELLOW GREEN'" not in block
+
+
+def test_drag_coefficient_defaults():
+    active_preset = {
+        "Canopy layer": {
+            "color": "FOREST GREEN",
+            "moisture_fraction": 0.8,
+            "sv_ratio": 3588.0,
+            "length": 0.10,
+            "drag": 1.2,
+            "ember_particle": "T",
+        }
+    }
+    # Layer without explicit drag inherits modern 1.2 default
+    layer_config = {
+        "filename": "canopy.las",
+        "semantic_class": "Canopy layer",
+    }
+    block = fds_builder.generate_fuel_block(
+        layer_config, active_preset, env_params=None
+    )
+    assert "DRAG_COEFFICIENT=1.2" in block
+
+    # BFM dynamic ground surf defaults to 1.2 drag
+    litter_surfs = [
+        {
+            "surf_id": "Litter_1",
+            "bd_val": 15.0,
+            "moisture": 0.1,
+            "thickness": 0.05,
+            "sv_ratio": 6000.0,
+        }
+    ]
+    litter_vents = [{"xb": [0, 1, 0, 1, 0, 0], "surf_id": "Litter_1"}]
+    ground_fuels = GroundFuels(
+        litter_active=True,
+        litter_depth=0.05,
+        litter_bd=15.0,
+        litter_moisture=0.1,
+        litter_model_mode="Model 1: Tree Distance",
+    )
+    bfm_block = fds_builder.generate_bfm_surf(
+        ground_fuels, active_preset, litter_surfs, litter_vents
+    )
+    assert "DRAG_COEFFICIENT          = 1.2" in bfm_block
+
+    # Uniform BFM ground surf also emits 1.2 default drag
+    uniform_fuels = GroundFuels(
+        litter_active=True,
+        litter_depth=0.05,
+        litter_bd=15.0,
+        litter_moisture=0.1,
+        litter_model_mode="Uniform",
+    )
+    uniform_block = fds_builder.generate_bfm_surf(uniform_fuels, active_preset)
+    assert "DRAG_COEFFICIENT = 1.2" in uniform_block
+
+
+def test_particle_cell_centered_init():
+    active_preset = {
+        "Canopy layer": {
+            "color": "FOREST GREEN",
+            "moisture_fraction": 0.8,
+            "sv_ratio": 3588.0,
+            "length": 0.10,
+            "drag": 1.2,
+            "ember_particle": "T",
+        }
+    }
+    # Default behavior: CELL_CENTERED is .TRUE.
+    layer_config_default = {
+        "filename": "canopy.las",
+        "semantic_class": "Canopy layer",
+    }
+    block_default = fds_builder.generate_fuel_block(
+        layer_config_default, active_preset, env_params=None
+    )
+    assert "CELL_CENTERED=.TRUE." in block_default
+    assert "CELL_CENTERED=.FALSE." not in block_default
+
+    # Explicit override: CELL_CENTERED can be set to False if desired
+    layer_config_override = {
+        "filename": "canopy.las",
+        "semantic_class": "Canopy layer",
+        "cell_centered": False,
+    }
+    block_override = fds_builder.generate_fuel_block(
+        layer_config_override, active_preset, env_params=None
+    )
+    assert "CELL_CENTERED=.FALSE." in block_override
+
+
 def test_multi_height_slice_planes():
     bounds = [0.0, 0.0, 0.0, 10.0, 10.0, 5.0]
     fuel_layers = []
@@ -79,6 +191,120 @@ def test_multi_height_slice_planes():
     assert "&SLCF PBZ=1.50, QUANTITY='TEMPERATURE'" in slcf_block
     assert "&SLCF PBZ=2.50, QUANTITY='TEMPERATURE'" in slcf_block
     assert "&SLCF PBZ=0.50, QUANTITY='VELOCITY'" in slcf_block
+
+
+def test_particle_diagnostics_and_voxel_comments():
+    active_preset = {
+        "Canopy layer": {
+            "color": "FOREST GREEN",
+            "moisture_fraction": 0.8,
+            "sv_ratio": 3588.0,
+            "length": 0.10,
+            "drag": 1.2,
+            "ember_particle": "T",
+            "default_bulk_density": 0.4,
+        }
+    }
+    bounds = [0.0, 0.0, 0.0, 10.0, 10.0, 5.0]
+    fuel_layers = [
+        {
+            "filename": "canopy.las",
+            "semantic_class": "Canopy layer",
+            "voxel_count": 54120,
+            "dynamic_bd_stats": {
+                "min_bd": 0.08,
+                "max_bd": 2.95,
+                "p_fl_bar": 52.4,
+                "mean_phi": 0.998,
+                "min_phi": 0.994,
+                "pct_under_90": 0.0,
+            },
+        },
+        {
+            "filename": "understory.las",
+            "semantic_class": "Canopy layer",
+            "voxel_count": 12880,
+            "bulk_density": 1.5,
+            "porosity_stats": {
+                "mean_phi": 0.997,
+                "pct_under_90": 0.0,
+            },
+        },
+        {
+            "filename": "dense_wood.las",
+            "semantic_class": "Canopy layer",
+            "voxel_count": 500,
+            "bulk_density": 60.0,
+            "porosity_stats": {
+                "mean_phi": 0.88,
+                "pct_under_90": 100.0,
+            },
+        },
+    ]
+
+    out_params = OutputParams(
+        hrrpua=False,
+        flame=False,
+        temp=False,
+        wind=False,
+        biomass=True,
+    )
+    out_str = fds_builder.generate_output_blocks(out_params, bounds, fuel_layers)
+    assert (
+        "&DEVC ID='Total_Particles', QUANTITY='NUMBER OF PARTICLES', XYZ=0.00,5.00,0.00 /"
+        in out_str
+    )
+    assert (
+        "&DEVC ID='canopy_Particles', QUANTITY='NUMBER OF PARTICLES', PART_ID='canopy', XYZ=0.00,5.00,0.00 /"
+        in out_str
+    )
+    assert (
+        "&DEVC ID='understory_Particles', QUANTITY='NUMBER OF PARTICLES', PART_ID='understory', XYZ=0.00,5.00,0.00 /"
+        in out_str
+    )
+
+    block_dyn = fds_builder.generate_fuel_block(
+        fuel_layers[0], active_preset, env_params=None
+    )
+    assert "! Active Voxels: 54,120" in block_dyn
+    assert (
+        "! Dynamic Bulk Density Range: [0.08, 2.95] kg/m^3 (Mean micro-occupancy: 52.4)"
+        in block_dyn
+    )
+    assert (
+        "! Porosity (Void Fraction): Mean = 99.80%, Min = 99.40% (Solid rho = 500 kg/m^3)"
+        in block_dyn
+    )
+
+    block_nom = fds_builder.generate_fuel_block(
+        fuel_layers[1], active_preset, env_params=None
+    )
+    assert "! Active Voxels: 12,880" in block_nom
+    assert "! Nominal Bulk Density: 1.50 kg/m^3" in block_nom
+    assert "! Porosity (Void Fraction): 99.70% (Solid rho = 500 kg/m^3)" in block_nom
+
+    block_dense = fds_builder.generate_fuel_block(
+        fuel_layers[2], active_preset, env_params=None
+    )
+    assert "! Porosity (Void Fraction): 88.00% (Solid rho = 500 kg/m^3)" in block_dense
+    assert "WARNING: Low porosity (phi < 0.90, beta > 10%)." in block_dense
+
+    # Critical low porosity (< 0.50) triggers critical warning in .fds comments
+    critical_layer = {
+        "filename": "solid_log.las",
+        "semantic_class": "Canopy layer",
+        "voxel_count": 100,
+        "bulk_density": 300.0,
+        "porosity_stats": {
+            "mean_phi": 0.40,
+            "pct_under_90": 100.0,
+            "pct_under_50": 100.0,
+        },
+    }
+    block_crit = fds_builder.generate_fuel_block(
+        critical_layer, active_preset, env_params=None
+    )
+    assert "WARNING: Critical low porosity (phi < 0.50, beta > 50%)." in block_crit
 
 
 @pytest.fixture
@@ -167,7 +393,7 @@ def test_spatial_placements_audit(dummy_forest_setup):
                 "moisture_fraction": 0.1,
                 "sv_ratio": 3588.0,
                 "length": 0.10,
-                "drag": 2.8,
+                "drag": 1.2,
             }
         ],
         env_params=env_params,
@@ -229,3 +455,36 @@ def test_spatial_placements_audit(dummy_forest_setup):
     assert "XB=4.40,4.40,0.00,21.00,0.00,9.00" in fds
     assert "XB=6.60,6.60,0.00,21.00,0.00,9.00" in fds
     assert "XB=8.80,8.80,0.00,21.00,0.00,9.00" in fds
+
+    # 7. Audit HEAD line termination and Unix EOL
+    assert "&HEAD CHID='audit_sim', TITLE='TLS_to_FDS Generated Simulation' /" in fds
+    raw_bytes = fds_file.read_bytes()
+    assert b"\r\n" not in raw_bytes, (
+        "FDS script must strictly use Unix '\\n' line endings."
+    )
+
+    # 8. Audit that every namelist in the file has a closing '/'
+    # Strip comments
+    lines = [
+        line.strip()
+        for line in fds.split("\n")
+        if line.strip() and not line.strip().startswith("!")
+    ]
+    # In FDS, each namelist starts with & and must end with /
+    in_namelist = False
+    current_namelist = ""
+    for line in lines:
+        if line.startswith("&"):
+            if in_namelist:
+                pytest.fail(
+                    f"Namelist '{current_namelist}' did not terminate with '/' before new namelist: '{line}'"
+                )
+            in_namelist = True
+            current_namelist = line
+        if in_namelist and line.endswith("/"):
+            in_namelist = False
+            current_namelist = ""
+
+    assert not in_namelist, (
+        f"Final namelist '{current_namelist}' did not terminate with '/'."
+    )

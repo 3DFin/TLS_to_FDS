@@ -12,7 +12,14 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
-from .io_utils import get_default, get_preset_class_props, safe_get
+import numpy as np
+
+from .io_utils import (
+    get_default,
+    get_preset_class_props,
+    normalize_fds_color,
+    safe_get,
+)
 
 
 def generate_mesh_block(
@@ -100,28 +107,60 @@ def generate_mesh_block(
     return block + "\n"
 
 
+def _format_porosity_comments(
+    porosity_stats: dict[str, Any] | None, is_dynamic: bool
+) -> str:
+    """Formats void-fraction summary and threshold warnings for `.fds` layer comments."""
+    if not porosity_stats or porosity_stats.get("mean_phi") is None:
+        return ""
+
+    if is_dynamic:
+        mean_phi_pct = porosity_stats["mean_phi"] * 100.0
+        min_phi_pct = porosity_stats["min_phi"] * 100.0
+        text = f"! Porosity (Void Fraction): Mean = {mean_phi_pct:.2f}%, Min = {min_phi_pct:.2f}% (Solid rho = 500 kg/m^3)\n"
+        if porosity_stats.get("pct_under_50", 0.0) > 0:
+            text += (
+                f"! WARNING: Critical low porosity (phi < 0.50, beta > 50%) in "
+                f"{porosity_stats['pct_under_50']:.1f}% of voxels.\n"
+            )
+        elif porosity_stats.get("pct_under_90", 0.0) > 0:
+            text += f"! WARNING: Low porosity (phi < 0.90) in {porosity_stats['pct_under_90']:.1f}% of voxels.\n"
+        return text
+
+    phi_pct = porosity_stats["mean_phi"] * 100.0
+    text = f"! Porosity (Void Fraction): {phi_pct:.2f}% (Solid rho = 500 kg/m^3)\n"
+    if porosity_stats.get("pct_under_50", 0.0) > 0:
+        text += "! WARNING: Critical low porosity (phi < 0.50, beta > 50%).\n"
+    elif porosity_stats.get("pct_under_90", 0.0) > 0:
+        text += "! WARNING: Low porosity (phi < 0.90, beta > 10%).\n"
+    return text
+
+
 def generate_fuel_block(
     layer_config: dict[str, Any], active_preset: dict[str, Any], env_params: Any
 ) -> str:
     name = (
-        layer_config["filename"]
-        .replace(".las", "")
+        Path(layer_config["filename"])
+        .name.replace(".las", "")
         .replace(".txt", "")
         .replace(".laz", "")
     )
     semantic_class = layer_config.get("semantic_class", "Canopy")
     bdf_filename = f"{name}.bdf"
 
-    moisture = layer_config.get("moisture_fraction", 0.15)
-    sv_ratio = layer_config.get("sv_ratio", 3588.0)
-    length = layer_config.get("length", 0.10)
-    drag = layer_config.get("drag", 2.8)
-
     props = get_preset_class_props(active_preset, semantic_class)
     if not props:
         raise ValueError(
             f"Fuel class '{semantic_class}' not found in the active preset."
         )
+
+    moisture = layer_config.get("moisture_fraction", 0.15)
+    sv_ratio = layer_config.get("sv_ratio", 3588.0)
+    length = layer_config.get("length", 0.10)
+    drag = layer_config.get("drag", props.get("drag", 1.2))
+
+    raw_color = layer_config.get("color") or props.get("color", "FOREST GREEN")
+    color = normalize_fds_color(raw_color)
 
     track_embers = safe_get(
         env_params, "track_embers", get_default("env_params", "track_embers", False)
@@ -134,8 +173,47 @@ def generate_fuel_block(
         env_params, "ember_velocity", get_default("env_params", "ember_velocity", 0.0)
     )
 
+    cell_centered = layer_config.get("cell_centered", True)
+    cell_centered_str = ".TRUE." if cell_centered else ".FALSE."
+
+    voxel_count = layer_config.get("voxel_count")
+    dynamic_bd_stats = layer_config.get("dynamic_bd_stats")
+    nominal_bd = layer_config.get(
+        "nominal_bd", props.get("default_bulk_density", props.get("nominal_bd"))
+    )
+
+    porosity_stats = layer_config.get("porosity_stats")
+    if not porosity_stats and dynamic_bd_stats and "mean_phi" in dynamic_bd_stats:
+        porosity_stats = dynamic_bd_stats
+
+    metadata_comments = ""
+    if voxel_count is not None:
+        if dynamic_bd_stats:
+            min_bd = dynamic_bd_stats.get("min_bd", 0.0)
+            max_bd = dynamic_bd_stats.get("max_bd", 0.0)
+            p_fl_bar = dynamic_bd_stats.get("p_fl_bar", 0.0)
+            metadata_comments = (
+                f"! Active Voxels: {voxel_count:,}\n"
+                f"! Dynamic Bulk Density Range: [{min_bd:.2f}, {max_bd:.2f}] kg/m^3 (Mean micro-occupancy: {p_fl_bar:.1f})\n"
+            )
+            metadata_comments += _format_porosity_comments(
+                porosity_stats, is_dynamic=True
+            )
+        else:
+            bd_val = layer_config.get("bulk_density", nominal_bd)
+            if bd_val is not None:
+                metadata_comments = (
+                    f"! Active Voxels: {voxel_count:,}\n"
+                    f"! Nominal Bulk Density: {bd_val:.2f} kg/m^3\n"
+                )
+                metadata_comments += _format_porosity_comments(
+                    porosity_stats, is_dynamic=False
+                )
+            else:
+                metadata_comments = f"! Active Voxels: {voxel_count:,}\n"
+
     block = f"""! --- {semantic_class.upper()}: {name} ---
-&SURF ID                      = '{name} surface'
+{metadata_comments}&SURF ID                      = '{name} surface'
       MATL_ID(1,1)            = 'GENERIC VEGETATION'
       MATL_MASS_FRACTION(1,1) = 1.0
       MOISTURE_FRACTION       = {moisture}
@@ -144,10 +222,10 @@ def generate_fuel_block(
       GEOMETRY                = 'CYLINDRICAL' /
 
 &PART ID='{name}', DRAG_COEFFICIENT={drag}, SAMPLING_FACTOR=1, SURF_ID='{name} surface'
-      QUANTITIES='PARTICLE TEMPERATURE','PARTICLE BULK DENSITY', STATIC=.TRUE., COLOR='{props["color"]}',
+      QUANTITIES='PARTICLE TEMPERATURE','PARTICLE BULK DENSITY', STATIC=.TRUE., COLOR='{color}',
       EMBER_PARTICLE = {props["ember_particle"]}, EMBER_DENSITY_THRESHOLD={ember_density}, EMBER_VELOCITY_THRESHOLD={ember_velocity}, TRACK_EMBERS={track_str} /
 
-&INIT PART_ID='{name}', CELL_CENTERED=.FALSE., BULK_DENSITY_FILE='{bdf_filename}' / \n
+&INIT PART_ID='{name}', CELL_CENTERED={cell_centered_str}, BULK_DENSITY_FILE='{bdf_filename}' /\n
 """
     return block
 
@@ -240,6 +318,7 @@ def generate_bfm_surf(
             m_frac = s.get("moisture", litter_moisture)
             th = s.get("thickness", litter_depth)
             sv = s.get("sv_ratio", 6000.0)
+            drag_val = s.get("drag", 1.2)
 
             surf_str += f"""&SURF ID                        = '{surf_id}'
       COLOR                     = 'LIGHT SALMON 3'
@@ -248,14 +327,11 @@ def generate_bfm_surf(
       THICKNESS(1:2)            = {th:.4f},0.1000
       MOISTURE_FRACTION(1)      = {m_frac:.4f}
       MASS_PER_VOLUME(1)        = {bd_val:.4f}
-      DRAG_COEFFICIENT          = 2.8
+      DRAG_COEFFICIENT          = {drag_val:.1f}
       SURFACE_VOLUME_RATIO(1)   = {sv:.1f} /
 
 """
-        for v in litter_vents:
-            xb = v["xb"]
-            surf_id = v["surf_id"]
-            surf_str += f"&VENT XB={xb[0]:.2f},{xb[1]:.2f},{xb[2]:.2f},{xb[3]:.2f},{xb[4]:.2f},{xb[5]:.2f}, SURF_ID='{surf_id}' /\n"
+        surf_str += _format_vent_lines(litter_vents)
 
         return surf_str + "\n"
 
@@ -278,8 +354,10 @@ def generate_bfm_surf(
     matls.append(f"MATL_ID({matl_idx},1) = 'SOIL'")
     thicknesses.append("0.2")
 
+    drag_val = props.get("drag", 1.2)
     surf_str = "&SURF ID = 'Synthetic Ground Fuel',\n"
     surf_str += "      RGB = 101,67,33,\n"
+    surf_str += f"      DRAG_COEFFICIENT = {drag_val:.1f},\n"
     surf_str += "      " + ",\n      ".join(matls) + ",\n"
     surf_str += "      " + ",\n      ".join(moistures) + ",\n"
     surf_str += "      " + ",\n      ".join(sv_ratios) + ",\n"
@@ -287,6 +365,37 @@ def generate_bfm_surf(
     surf_str += f"      THICKNESS(1:{matl_idx}) = " + ",".join(thicknesses) + " /\n\n"
 
     return surf_str
+
+
+def _format_vent_lines(vents: list[dict[str, Any]], include_xyz: bool = False) -> str:
+    """Formats a list of FDS VENT bounding boxes into valid FDS namelist lines."""
+    lines = []
+    for v in vents:
+        xb = v["xb"]
+        surf_id = v["surf_id"]
+        xyz_suffix = f", XYZ={xb[0]:.2f},{xb[2]:.2f},{xb[4]:.2f}" if include_xyz else ""
+        lines.append(
+            f"&VENT XB={xb[0]:.2f},{xb[1]:.2f},{xb[2]:.2f},{xb[3]:.2f},{xb[4]:.2f},{xb[5]:.2f}, "
+            f"SURF_ID='{surf_id}'{xyz_suffix} /\n"
+        )
+    return "".join(lines)
+
+
+def generate_terrain_block(terrain_obsts: list[dict[str, Any]] | None) -> str:
+    """Formats DTM terrain SURF template and coalesced solid OBST blocks."""
+    if not terrain_obsts:
+        return ""
+
+    block = "!! DIGITAL TERRAIN MODEL (DTM) GEOMETRY\n"
+    block += "&SURF ID='TERRAIN', MATL_ID='SOIL', THICKNESS=0.2000, RGB=139,115,85 /\n"
+    for obs in terrain_obsts:
+        xb = obs["xb"]
+        surf_id = obs.get("surf_id", "TERRAIN")
+        block += (
+            f"&OBST XB={xb[0]:.2f},{xb[1]:.2f},{xb[2]:.2f},{xb[3]:.2f},"
+            f"{xb[4]:.2f},{xb[5]:.2f}, SURF_ID='{surf_id}' /\n"
+        )
+    return block + "\n"
 
 
 def generate_bbox_vent(base_bounds: list[float]) -> str:
@@ -356,18 +465,20 @@ def generate_output_blocks(
     out_str = "!! REQUESTED OUTPUT DATA \n"
 
     if safe_get(output_params, "biomass"):
-        out_str += "&BNDF QUANTITY='SURFACE DENSITY', MATL_ID='GENERIC VEGETATION' \n"
+        out_str += "&BNDF QUANTITY='SURFACE DENSITY', MATL_ID='GENERIC VEGETATION' /\n"
+        out_str += f"&DEVC ID='Total_Particles', QUANTITY='NUMBER OF PARTICLES', XYZ={x_min:.2f},{y_center:.2f},{z_min:.2f} /\n"
         for layer in fuel_layers:
             name = (
-                layer["filename"]
-                .replace(".las", "")
+                Path(layer["filename"])
+                .name.replace(".las", "")
                 .replace(".txt", "")
                 .replace(".laz", "")
             )
-            out_str += f"&DEVC ID='{name}_Mass', QUANTITY='PARTICLE MASS', PART_ID='{name}', XYZ={x_min:.2f},{y_center:.2f},{z_min:.2f} \n"
+            out_str += f"&DEVC ID='{name}_Particles', QUANTITY='NUMBER OF PARTICLES', PART_ID='{name}', XYZ={x_min:.2f},{y_center:.2f},{z_min:.2f} /\n"
+            out_str += f"&DEVC ID='{name}_Mass', QUANTITY='PARTICLE MASS', PART_ID='{name}', XYZ={x_min:.2f},{y_center:.2f},{z_min:.2f} /\n"
 
     if safe_get(output_params, "hrrpua"):
-        out_str += "&BNDF QUANTITY='HRRPUA' \n"
+        out_str += "&BNDF QUANTITY='HRRPUA' /\n"
 
     # Multi-height Z slices & Y-center slice
     raw_slice_h = safe_get(output_params, "slice_heights", "1.0")
@@ -384,20 +495,20 @@ def generate_output_blocks(
         z_slices = [1.0]
 
     if safe_get(output_params, "flame"):
-        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='HRRPUV' \n"
+        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='HRRPUV' /\n"
         for zh in z_slices:
-            out_str += f"&SLCF PBZ={zh:.2f}, QUANTITY='HRRPUV' \n"
+            out_str += f"&SLCF PBZ={zh:.2f}, QUANTITY='HRRPUV' /\n"
 
     if safe_get(output_params, "temp"):
-        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='TEMPERATURE' \n"
+        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='TEMPERATURE' /\n"
         for zh in z_slices:
-            out_str += f"&SLCF PBZ={zh:.2f}, QUANTITY='TEMPERATURE' \n"
+            out_str += f"&SLCF PBZ={zh:.2f}, QUANTITY='TEMPERATURE' /\n"
 
     if safe_get(output_params, "wind"):
-        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='U-VELOCITY', VECTOR=.TRUE. \n"
-        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='W-VELOCITY' \n"
+        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='U-VELOCITY', VECTOR=.TRUE. /\n"
+        out_str += f"&SLCF PBY={y_center:.2f}, QUANTITY='W-VELOCITY' /\n"
         for zh in z_slices:
-            out_str += f"&SLCF PBZ={zh:.2f}, QUANTITY='VELOCITY', VECTOR=.TRUE. \n"
+            out_str += f"&SLCF PBZ={zh:.2f}, QUANTITY='VELOCITY', VECTOR=.TRUE. /\n"
 
     return out_str + "\n"
 
@@ -420,6 +531,8 @@ def assemble_fds_file(
     base_voxel: float,
     litter_surfs: list[dict[str, Any]] | None = None,
     litter_vents: list[dict[str, Any]] | None = None,
+    terrain_obsts: list[dict[str, Any]] | None = None,
+    terrain_z_snap: np.ndarray | None = None,
 ) -> None:
     if len(base_bounds) != 6:
         raise ValueError("Base bounds array must contain exactly 6 coordinates.")
@@ -489,9 +602,9 @@ def assemble_fds_file(
         ign_x_min, ign_x_max = x_min, x_min + vent_width
         ign_y_min, ign_y_max = y_max - vent_width, y_max
 
-    with open(fds_path, "w") as file:
+    with open(fds_path, "w", encoding="utf-8", newline="\n") as file:
         file.write(
-            f"&HEAD CHID='{sim_name}', TITLE='TLS_to_FDS Generated Simulation'\n"
+            f"&HEAD CHID='{sim_name}', TITLE='TLS_to_FDS Generated Simulation' /\n"
         )
         file.write(f"&TIME T_END={total_time} /\n\n")
 
@@ -506,6 +619,9 @@ def assemble_fds_file(
             f"&WIND SPEED={wind_speed:.2f}, DIRECTION={wind_dir:.2f}, L={obukhov:.2f}, Z_0={z0:.2f} /\n\n"
         )
 
+        if terrain_obsts:
+            file.write(generate_terrain_block(terrain_obsts))
+
         file.write(
             f"&SURF ID='IGN FIRE', HRRPUA={hrrpua:.2f}, COLOR='RED', RAMP_Q='fireramp' /\n"
         )
@@ -513,13 +629,35 @@ def assemble_fds_file(
         file.write(f"&RAMP ID='fireramp', T={wind_dev + 1.0:.2f}, F=1.0 /\n")
         file.write(f"&RAMP ID='fireramp', T={wind_dev + ign_dur:.2f}, F=1.0 /\n")
         file.write(
-            f"&RAMP ID='fireramp', T={wind_dev + ign_dur + 1.0:.2f}, F=0.0 /\n \n"
+            f"&RAMP ID='fireramp', T={wind_dev + ign_dur + 1.0:.2f}, F=0.0 /\n\n"
         )
 
-        file.write(
-            f"&VENT XB={ign_x_min:.2f},{ign_x_max:.2f},{ign_y_min:.2f},{ign_y_max:.2f},{z_min:.2f},{z_min:.2f}, "
-            f"SURF_ID='IGN FIRE', XYZ={ign_x_min:.2f},{ign_y_min:.2f},{z_min:.2f} /\n \n"
-        )
+        ign_vents = None
+        if terrain_z_snap is not None:
+            from .litter_models import build_terrain_following_vents
+
+            t_ny, t_nx = terrain_z_snap.shape
+            tx_c = base_bounds[0] + (np.arange(t_nx) + 0.5) * base_voxel
+            ty_c = base_bounds[1] + (np.arange(t_ny) + 0.5) * base_voxel
+            ign_mask_x = (tx_c >= ign_x_min - 1e-6) & (tx_c <= ign_x_max + 1e-6)
+            ign_mask_y = (ty_c >= ign_y_min - 1e-6) & (ty_c <= ign_y_max + 1e-6)
+            ign_mask_2d = np.outer(ign_mask_y, ign_mask_x)
+            if np.any(ign_mask_2d):
+                ign_vents = build_terrain_following_vents(
+                    ign_mask_2d,
+                    terrain_z_snap,
+                    base_bounds,
+                    (base_voxel, base_voxel, base_voxel),
+                    surf_id="IGN FIRE",
+                )
+
+        if ign_vents:
+            file.write(_format_vent_lines(ign_vents, include_xyz=True) + "\n")
+        else:
+            file.write(
+                f"&VENT XB={ign_x_min:.2f},{ign_x_max:.2f},{ign_y_min:.2f},{ign_y_max:.2f},{z_min:.2f},{z_min:.2f}, "
+                f"SURF_ID='IGN FIRE', XYZ={ign_x_min:.2f},{ign_y_min:.2f},{z_min:.2f} /\n\n"
+            )
 
         if ground_fuels and safe_get(
             ground_fuels,
@@ -534,9 +672,26 @@ def assemble_fds_file(
             )
             mode = safe_get(ground_fuels, "litter_model_mode", "Uniform")
             if mode == "Uniform" or not (litter_surfs and litter_vents):
-                file.write(generate_bbox_vent(forest_bounds))
+                if litter_vents:
+                    file.write(
+                        "!! SYNTHETIC GROUND FUEL (DTM Terrain-Following)\n"
+                        + _format_vent_lines(litter_vents)
+                        + "\n"
+                    )
+                else:
+                    file.write(generate_bbox_vent(forest_bounds))
 
-        file.write("!! DYNAMIC FUEL LAYERS \n")
+        total_voxels = sum(
+            layer.get("voxel_count", 0)
+            for layer in fuel_layers
+            if "voxel_count" in layer
+        )
+        if total_voxels > 0:
+            file.write(
+                f"!! DYNAMIC FUEL LAYERS (Total Active Voxels: {total_voxels:,})\n"
+            )
+        else:
+            file.write("!! DYNAMIC FUEL LAYERS \n")
         file.writelines(
             generate_fuel_block(layer, active_preset, env_params)
             for layer in fuel_layers
@@ -556,4 +711,4 @@ def assemble_fds_file(
         )
         file.write(get_static_boilerplate(track_embers=track_embers))
 
-        file.write("&TAIL /")
+        file.write("&TAIL /\n")

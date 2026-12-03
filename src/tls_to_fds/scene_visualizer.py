@@ -499,6 +499,63 @@ def render_3d_scene_matplotlib(
         print(f"[Scene Visualizer Warning] Matplotlib 3D render failed: {e}")
 
 
+def _crop_2d_to_forest(
+    grid_2d: np.ndarray,
+    domain_bounds: Union[tuple[float, ...], list[float]],
+    forest_bounds: Union[tuple[float, ...], list[float]],
+    voxel_size: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, slice, slice]:
+    """Crops a domain-wide (ny, nx) grid to the unpadded forest footprint."""
+    ny, nx = grid_2d.shape
+    all_lx = domain_bounds[0] + (np.arange(nx) + 0.5) * voxel_size
+    all_ly = domain_bounds[1] + (np.arange(ny) + 0.5) * voxel_size
+
+    fx_min, fy_min, _, fx_max, fy_max, _ = forest_bounds[:6]
+    col_idx = np.where((all_lx >= fx_min - 1e-4) & (all_lx <= fx_max + 1e-4))[0]
+    row_idx = np.where((all_ly >= fy_min - 1e-4) & (all_ly <= fy_max + 1e-4))[0]
+
+    if len(col_idx) > 0 and len(row_idx) > 0:
+        c_sl = slice(int(col_idx[0]), int(col_idx[-1]) + 1)
+        r_sl = slice(int(row_idx[0]), int(row_idx[-1]) + 1)
+        return grid_2d[r_sl, c_sl], all_lx[c_sl], all_ly[r_sl], r_sl, c_sl
+
+    return grid_2d, all_lx, all_ly, slice(None), slice(None)
+
+
+def _sample_terrain_z(
+    x_pts: np.ndarray,
+    y_pts: np.ndarray,
+    domain_bounds: Union[tuple[float, ...], list[float]],
+    voxel_size: float,
+    terrain_z: np.ndarray,
+) -> np.ndarray:
+    """Samples 2D terrain grid elevations at arbitrary (x, y) positions."""
+    ny, nx = terrain_z.shape
+    ix = np.clip(
+        np.floor((np.asarray(x_pts) - domain_bounds[0]) / voxel_size).astype(int),
+        0,
+        nx - 1,
+    )
+    iy = np.clip(
+        np.floor((np.asarray(y_pts) - domain_bounds[1]) / voxel_size).astype(int),
+        0,
+        ny - 1,
+    )
+    return terrain_z[iy, ix]
+
+
+def _subdivide_polyline(pts: np.ndarray, steps_per_seg: int = 24) -> np.ndarray:
+    """Subdivides 3D polyline segments so lines smoothly conform to curved terrain."""
+    if len(pts) < 2:
+        return pts
+    segs = []
+    for i in range(len(pts) - 1):
+        t = np.linspace(0.0, 1.0, steps_per_seg, endpoint=(i == len(pts) - 2))
+        seg = pts[i] + np.outer(t, pts[i + 1] - pts[i])
+        segs.append(seg)
+    return np.vstack(segs)
+
+
 def export_3d_interactive_html(
     file_path: Path,
     voxel_coords: np.ndarray,
@@ -511,6 +568,7 @@ def export_3d_interactive_html(
     preset_name: str = "Custom Preset",
     litter_2d: Optional[np.ndarray] = None,
     litter_depth: float = 0.05,
+    terrain_z: Optional[np.ndarray] = None,
 ) -> None:
     """Generates a standalone 3D interactive HTML model (.html) using Plotly."""
     try:
@@ -618,31 +676,17 @@ def export_3d_interactive_html(
                 )
             )
 
-        # 1b. Add Flat 2D Ground Litter Layer (1D Boundary Fuel Model) strictly on the Forest Floor
+        # 1b. Add 2D Ground Litter / DTM Surface strictly on the Forest Floor
         if litter_2d is not None and np.any(litter_2d > 0):
-            ny, nx = litter_2d.shape
-            all_lx = domain_bounds[0] + (np.arange(nx) + 0.5) * voxel_size
-            all_ly = domain_bounds[1] + (np.arange(ny) + 0.5) * voxel_size
-
-            fx_min, fy_min, _, fx_max, fy_max, _ = forest_bounds[:6]
-            mask_x = (all_lx >= fx_min - 1e-4) & (all_lx <= fx_max + 1e-4)
-            mask_y = (all_ly >= fy_min - 1e-4) & (all_ly <= fy_max + 1e-4)
-
-            col_idx = np.where(mask_x)[0]
-            row_idx = np.where(mask_y)[0]
-
-            if len(col_idx) > 0 and len(row_idx) > 0:
-                c_min, c_max = col_idx[0], col_idx[-1]
-                r_min, r_max = row_idx[0], row_idx[-1]
-                cropped_litter = litter_2d[r_min : r_max + 1, c_min : c_max + 1]
-                crop_lx = all_lx[c_min : c_max + 1]
-                crop_ly = all_ly[r_min : r_max + 1]
-            else:
-                cropped_litter = litter_2d
-                crop_lx = all_lx
-                crop_ly = all_ly
-
+            cropped_litter, crop_lx, crop_ly, r_sl, c_sl = _crop_2d_to_forest(
+                litter_2d, domain_bounds, forest_bounds, voxel_size
+            )
             c_ny, c_nx = cropped_litter.shape
+            if terrain_z is not None and terrain_z.shape == litter_2d.shape:
+                z_surface = terrain_z[r_sl, c_sl]
+            else:
+                z_surface = np.full((c_ny, c_nx), domain_bounds[2])
+
             crop_fuel_load = cropped_litter * litter_depth
 
             lit_min = float(np.min(cropped_litter))
@@ -655,7 +699,7 @@ def export_3d_interactive_html(
                 go.Surface(
                     x=crop_lx,
                     y=crop_ly,
-                    z=np.full((c_ny, c_nx), domain_bounds[2]),
+                    z=z_surface,
                     surfacecolor=cropped_litter,
                     customdata=crop_fuel_load,
                     colorscale="YlOrBr",
@@ -676,11 +720,34 @@ def export_3d_interactive_html(
                         "<b>Ground Litter (1D BFM)</b><br>"
                         "Position X: %{x:.2f} m<br>"
                         "Position Y: %{y:.2f} m<br>"
+                        "Elevation Z: %{z:.2f} m<br>"
                         "Bulk Density: %{surfacecolor:.2f} kg/m³<br>"
                         "Fuel Load: %{customdata:.2f} kg/m²<br>"
                         f"Litter Depth: {litter_depth * 100.0:.1f} cm<extra></extra>"
                     ),
                     name="Ground Litter (1D BFM)",
+                )
+            )
+        elif terrain_z is not None:
+            cropped_terrain, crop_lx, crop_ly, _, _ = _crop_2d_to_forest(
+                terrain_z, domain_bounds, forest_bounds, voxel_size
+            )
+            fig.add_trace(
+                go.Surface(
+                    x=crop_lx,
+                    y=crop_ly,
+                    z=cropped_terrain,
+                    surfacecolor=cropped_terrain,
+                    colorscale="Earth",
+                    opacity=0.88,
+                    showscale=False,
+                    hovertemplate=(
+                        "<b>Terrain Surface (DTM)</b><br>"
+                        "Position X: %{x:.2f} m<br>"
+                        "Position Y: %{y:.2f} m<br>"
+                        "Elevation Z: %{z:.2f} m<extra></extra>"
+                    ),
+                    name="Terrain Surface (DTM)",
                 )
             )
 
@@ -807,6 +874,22 @@ def export_3d_interactive_html(
         ign_pts, ign_label = compute_ignition_line_coords(
             ignition_boundary, forest_bounds, vent_width=vent_w
         )
+
+        if terrain_z is not None:
+            vent_pts = _subdivide_polyline(vent_pts)
+            vent_pts[:, 2] = (
+                _sample_terrain_z(
+                    vent_pts[:, 0], vent_pts[:, 1], domain_bounds, voxel_size, terrain_z
+                )
+                + 0.08
+            )
+            ign_pts = _subdivide_polyline(ign_pts)
+            ign_pts[:, 2] = (
+                _sample_terrain_z(
+                    ign_pts[:, 0], ign_pts[:, 1], domain_bounds, voxel_size, terrain_z
+                )
+                + 0.10
+            )
 
         # Add vent patch outline
         fig.add_trace(
@@ -955,6 +1038,7 @@ def generate_scene_previews(
     log_callback: Any = None,
     litter_2d: Optional[np.ndarray] = None,
     litter_depth: float = 0.05,
+    terrain_z: Optional[np.ndarray] = None,
 ) -> dict[str, Path]:
     """Generates a standalone interactive 3D HTML scene preview file in output_dir."""
     out_dir = Path(output_dir)
@@ -975,6 +1059,7 @@ def generate_scene_previews(
         preset_name,
         litter_2d=litter_2d,
         litter_depth=litter_depth,
+        terrain_z=terrain_z,
     )
 
     if log_callback:
