@@ -107,6 +107,35 @@ def generate_mesh_block(
     return block + "\n"
 
 
+def _format_porosity_comments(
+    porosity_stats: dict[str, Any] | None, is_dynamic: bool
+) -> str:
+    """Formats void-fraction summary and threshold warnings for `.fds` layer comments."""
+    if not porosity_stats or porosity_stats.get("mean_phi") is None:
+        return ""
+
+    if is_dynamic:
+        mean_phi_pct = porosity_stats["mean_phi"] * 100.0
+        min_phi_pct = porosity_stats["min_phi"] * 100.0
+        text = f"! Porosity (Void Fraction): Mean = {mean_phi_pct:.2f}%, Min = {min_phi_pct:.2f}% (Solid rho = 500 kg/m^3)\n"
+        if porosity_stats.get("pct_under_50", 0.0) > 0:
+            text += (
+                f"! WARNING: Critical low porosity (phi < 0.50, beta > 50%) in "
+                f"{porosity_stats['pct_under_50']:.1f}% of voxels.\n"
+            )
+        elif porosity_stats.get("pct_under_90", 0.0) > 0:
+            text += f"! WARNING: Low porosity (phi < 0.90) in {porosity_stats['pct_under_90']:.1f}% of voxels.\n"
+        return text
+
+    phi_pct = porosity_stats["mean_phi"] * 100.0
+    text = f"! Porosity (Void Fraction): {phi_pct:.2f}% (Solid rho = 500 kg/m^3)\n"
+    if porosity_stats.get("pct_under_50", 0.0) > 0:
+        text += "! WARNING: Critical low porosity (phi < 0.50, beta > 50%).\n"
+    elif porosity_stats.get("pct_under_90", 0.0) > 0:
+        text += "! WARNING: Low porosity (phi < 0.90, beta > 10%).\n"
+    return text
+
+
 def generate_fuel_block(
     layer_config: dict[str, Any], active_preset: dict[str, Any], env_params: Any
 ) -> str:
@@ -167,12 +196,9 @@ def generate_fuel_block(
                 f"! Active Voxels: {voxel_count:,}\n"
                 f"! Dynamic Bulk Density Range: [{min_bd:.2f}, {max_bd:.2f}] kg/m^3 (Mean micro-occupancy: {p_fl_bar:.1f})\n"
             )
-            if porosity_stats and porosity_stats.get("mean_phi") is not None:
-                mean_phi_pct = porosity_stats["mean_phi"] * 100.0
-                min_phi_pct = porosity_stats["min_phi"] * 100.0
-                metadata_comments += f"! Porosity (Void Fraction): Mean = {mean_phi_pct:.2f}%, Min = {min_phi_pct:.2f}% (Solid rho = 500 kg/m^3)\n"
-                if porosity_stats.get("pct_under_90", 0.0) > 0:
-                    metadata_comments += f"! WARNING: Low porosity (phi < 0.90) in {porosity_stats['pct_under_90']:.1f}% of voxels.\n"
+            metadata_comments += _format_porosity_comments(
+                porosity_stats, is_dynamic=True
+            )
         else:
             bd_val = layer_config.get("bulk_density", nominal_bd)
             if bd_val is not None:
@@ -180,13 +206,9 @@ def generate_fuel_block(
                     f"! Active Voxels: {voxel_count:,}\n"
                     f"! Nominal Bulk Density: {bd_val:.2f} kg/m^3\n"
                 )
-                if porosity_stats and porosity_stats.get("mean_phi") is not None:
-                    phi_pct = porosity_stats["mean_phi"] * 100.0
-                    metadata_comments += f"! Porosity (Void Fraction): {phi_pct:.2f}% (Solid rho = 500 kg/m^3)\n"
-                    if porosity_stats.get("pct_under_90", 0.0) > 0:
-                        metadata_comments += (
-                            "! WARNING: Low porosity (phi < 0.90, beta > 10%).\n"
-                        )
+                metadata_comments += _format_porosity_comments(
+                    porosity_stats, is_dynamic=False
+                )
             else:
                 metadata_comments = f"! Active Voxels: {voxel_count:,}\n"
 
@@ -332,8 +354,10 @@ def generate_bfm_surf(
     matls.append(f"MATL_ID({matl_idx},1) = 'SOIL'")
     thicknesses.append("0.2")
 
+    drag_val = props.get("drag", 1.2)
     surf_str = "&SURF ID = 'Synthetic Ground Fuel',\n"
     surf_str += "      RGB = 101,67,33,\n"
+    surf_str += f"      DRAG_COEFFICIENT = {drag_val:.1f},\n"
     surf_str += "      " + ",\n      ".join(matls) + ",\n"
     surf_str += "      " + ",\n      ".join(moistures) + ",\n"
     surf_str += "      " + ",\n      ".join(sv_ratios) + ",\n"

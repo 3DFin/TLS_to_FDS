@@ -129,6 +129,17 @@ def test_drag_coefficient_defaults():
     )
     assert "DRAG_COEFFICIENT          = 1.2" in bfm_block
 
+    # Uniform BFM ground surf also emits 1.2 default drag
+    uniform_fuels = GroundFuels(
+        litter_active=True,
+        litter_depth=0.05,
+        litter_bd=15.0,
+        litter_moisture=0.1,
+        litter_model_mode="Uniform",
+    )
+    uniform_block = fds_builder.generate_bfm_surf(uniform_fuels, active_preset)
+    assert "DRAG_COEFFICIENT = 1.2" in uniform_block
+
 
 def test_particle_cell_centered_init():
     active_preset = {
@@ -277,6 +288,23 @@ def test_particle_diagnostics_and_voxel_comments():
     )
     assert "! Porosity (Void Fraction): 88.00% (Solid rho = 500 kg/m^3)" in block_dense
     assert "WARNING: Low porosity (phi < 0.90, beta > 10%)." in block_dense
+
+    # Critical low porosity (< 0.50) triggers critical warning in .fds comments
+    critical_layer = {
+        "filename": "solid_log.las",
+        "semantic_class": "Canopy layer",
+        "voxel_count": 100,
+        "bulk_density": 300.0,
+        "porosity_stats": {
+            "mean_phi": 0.40,
+            "pct_under_90": 100.0,
+            "pct_under_50": 100.0,
+        },
+    }
+    block_crit = fds_builder.generate_fuel_block(
+        critical_layer, active_preset, env_params=None
+    )
+    assert "WARNING: Critical low porosity (phi < 0.50, beta > 50%)." in block_crit
 
 
 @pytest.fixture
