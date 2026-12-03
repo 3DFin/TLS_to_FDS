@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.interpolate import LinearNDInterpolator
 from scipy.ndimage import gaussian_filter
+from scipy.spatial import cKDTree
 
 
 def load_tree_map(file_path: str | Path) -> np.ndarray:
@@ -540,6 +542,219 @@ class CanopyTurnoverLitterModel(BaseLitterModel):
             return direct_drop_load
 
 
+def interpolate_dtm_to_grid(
+    dtm_points: np.ndarray,
+    domain_bounds: tuple[float, float, float, float, float, float] | list[float],
+    voxel_sizes: tuple[float, float, float],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Interpolates irregular DTM XYZ points onto the 2D FDS base grid.
+
+    Returns both the smooth continuous elevation surface ``z_cont`` (for 3D scene
+    visualization) and the vertical-cell-snapped elevation grid ``z_snapped`` (for
+    rectilinear FDS terrain obstructions and surface vents).
+    """
+    x_min, y_min, z_min, x_max, y_max, z_max = domain_bounds[:6]
+    dx, dy, dz = voxel_sizes
+
+    nx = max(1, round((x_max - x_min) / dx))
+    ny = max(1, round((y_max - y_min) / dy))
+    nz = max(1, round((z_max - z_min) / dz))
+
+    pts = np.asarray(dtm_points, dtype=float)
+    if pts.ndim != 2 or pts.shape[1] < 3 or len(pts) == 0:
+        flat = np.full((ny, nx), z_min, dtype=float)
+        return flat, flat.copy()
+
+    finite_mask = np.all(np.isfinite(pts[:, :3]), axis=1)
+    pts = pts[finite_mask]
+    if len(pts) == 0:
+        flat = np.full((ny, nx), z_min, dtype=float)
+        return flat, flat.copy()
+
+    x_centers = x_min + (np.arange(nx) + 0.5) * dx
+    y_centers = y_min + (np.arange(ny) + 0.5) * dy
+
+    # Collapse dense DTM point clouds onto grid cell centers via cell-mean elevation
+    in_bounds = (
+        (pts[:, 0] >= x_min)
+        & (pts[:, 0] <= x_max)
+        & (pts[:, 1] >= y_min)
+        & (pts[:, 1] <= y_max)
+    )
+    if np.any(in_bounds):
+        sub = pts[in_bounds]
+        ix = np.clip(((sub[:, 0] - x_min) / dx).astype(int), 0, nx - 1)
+        iy = np.clip(((sub[:, 1] - y_min) / dy).astype(int), 0, ny - 1)
+        z_sum = np.zeros((ny, nx), dtype=float)
+        z_cnt = np.zeros((ny, nx), dtype=np.int32)
+        np.add.at(z_sum, (iy, ix), sub[:, 2])
+        np.add.at(z_cnt, (iy, ix), 1)
+        occ_y, occ_x = np.where(z_cnt > 0)
+        occ_xy = np.column_stack([x_centers[occ_x], y_centers[occ_y]])
+        occ_z = z_sum[occ_y, occ_x] / z_cnt[occ_y, occ_x]
+    else:
+        occ_xy = pts[:, :2]
+        occ_z = pts[:, 2]
+
+    gx, gy = np.meshgrid(x_centers, y_centers)
+    query_xy = np.column_stack([gx.ravel(), gy.ravel()])
+
+    # Nearest-neighbor baseline handles exterior padding and degenerate point sets
+    tree = cKDTree(occ_xy)
+    _, nn_idx = tree.query(query_xy)
+    z_flat = occ_z[nn_idx].astype(float)
+
+    # Smooth linear interpolation within convex hull of observed terrain cells
+    if len(occ_xy) >= 3:
+        try:
+            interp = LinearNDInterpolator(occ_xy, occ_z)
+            z_lin = interp(query_xy)
+            valid_lin = np.isfinite(z_lin)
+            z_flat[valid_lin] = z_lin[valid_lin]
+        except Exception:
+            pass
+
+    z_cont = np.clip(z_flat.reshape((ny, nx)), z_min, z_max - dz)
+    k_terrain = np.clip(
+        np.round((z_cont - z_min) / dz).astype(np.int32), 0, max(0, nz - 1)
+    )
+    z_snapped = z_min + k_terrain * dz
+    return z_cont, z_snapped
+
+
+def _coalesce_2d_rectangles(
+    key_grid: np.ndarray,
+    active_mask: np.ndarray,
+    x_coords: np.ndarray,
+    y_coords: np.ndarray,
+) -> list[tuple[float, float, float, float, int]]:
+    """Coalesces contiguous identical integer keys in 2D into maximal rectangles."""
+    ny, nx = key_grid.shape
+    rects: list[tuple[float, float, float, float, int]] = []
+    active_rects: dict[tuple[int, int, int], int] = {}
+
+    for j in range(ny):
+        row = key_grid[j]
+        mask_row = active_mask[j]
+        current_row_runs: dict[tuple[int, int, int], int] = {}
+        i = 0
+        while i < nx:
+            if not mask_row[i]:
+                i += 1
+                continue
+            k_val = int(row[i])
+            start_i = i
+            while i < nx and mask_row[i] and int(row[i]) == k_val:
+                i += 1
+            current_row_runs[(start_i, i, k_val)] = j
+
+        next_active_rects: dict[tuple[int, int, int], int] = {}
+        for key, s_j in active_rects.items():
+            if key in current_row_runs:
+                next_active_rects[key] = s_j
+                del current_row_runs[key]
+            else:
+                s_i, e_i, k_val = key
+                rects.append(
+                    (
+                        float(x_coords[s_i]),
+                        float(x_coords[e_i]),
+                        float(y_coords[s_j]),
+                        float(y_coords[j]),
+                        k_val,
+                    )
+                )
+
+        next_active_rects.update(current_row_runs)
+        active_rects = next_active_rects
+
+    for (s_i, e_i, k_val), s_j in active_rects.items():
+        rects.append(
+            (
+                float(x_coords[s_i]),
+                float(x_coords[e_i]),
+                float(y_coords[s_j]),
+                float(y_coords[ny]),
+                k_val,
+            )
+        )
+
+    return rects
+
+
+def build_terrain_obstructions(
+    terrain_z_snapped: np.ndarray,
+    domain_bounds: tuple[float, float, float, float, float, float] | list[float],
+    voxel_sizes: tuple[float, float, float],
+    surf_id: str = "TERRAIN",
+) -> list[dict[str, Any]]:
+    """Builds coalesced FDS terrain OBST bounding boxes from snapped DTM elevations."""
+    ny, nx = terrain_z_snapped.shape
+    x_min, y_min, z_min = domain_bounds[0], domain_bounds[1], domain_bounds[2]
+    dx, dy, dz = voxel_sizes
+
+    k_terrain = np.maximum(
+        0, np.round((terrain_z_snapped - z_min) / dz).astype(np.int32)
+    )
+    active_mask = k_terrain > 0
+    if not np.any(active_mask):
+        return []
+
+    x_coords = x_min + np.arange(nx + 1, dtype=float) * dx
+    y_coords = y_min + np.arange(ny + 1, dtype=float) * dy
+    rects = _coalesce_2d_rectangles(k_terrain, active_mask, x_coords, y_coords)
+
+    return [
+        {
+            "xb": [x1, x2, y1, y2, float(z_min), float(z_min + k_val * dz)],
+            "surf_id": surf_id,
+        }
+        for x1, x2, y1, y2, k_val in rects
+    ]
+
+
+def build_terrain_following_vents(
+    active_mask: np.ndarray,
+    terrain_z_snapped: np.ndarray | None,
+    domain_bounds: tuple[float, float, float, float, float, float] | list[float],
+    voxel_sizes: tuple[float, float, float],
+    surf_id: str,
+) -> list[dict[str, Any]]:
+    """Builds terrain-following FDS VENT rectangles anchored to snapped DTM elevations."""
+    ny, nx = active_mask.shape
+    x_min, y_min, z_min = domain_bounds[0], domain_bounds[1], domain_bounds[2]
+    dx, dy, dz = voxel_sizes
+
+    if not np.any(active_mask):
+        return []
+
+    if terrain_z_snapped is not None:
+        k_terrain = np.maximum(
+            0, np.round((terrain_z_snapped - z_min) / dz).astype(np.int32)
+        )
+    else:
+        k_terrain = np.zeros((ny, nx), dtype=np.int32)
+
+    x_coords = x_min + np.arange(nx + 1, dtype=float) * dx
+    y_coords = y_min + np.arange(ny + 1, dtype=float) * dy
+    rects = _coalesce_2d_rectangles(k_terrain, active_mask, x_coords, y_coords)
+
+    return [
+        {
+            "xb": [
+                x1,
+                x2,
+                y1,
+                y2,
+                float(z_min + k_val * dz),
+                float(z_min + k_val * dz),
+            ],
+            "surf_id": surf_id,
+        }
+        for x1, x2, y1, y2, k_val in rects
+    ]
+
+
 def build_litter_bfm_tiles(
     litter_2d: np.ndarray,
     domain_bounds: tuple[float, float, float, float, float, float],
@@ -550,9 +765,10 @@ def build_litter_bfm_tiles(
     num_bins: int = 10,
     min_threshold: float = 0.01,
     merge_2d: bool = True,
+    terrain_z_snapped: np.ndarray | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Converts a 2D spatial litter bulk density matrix (kg/m3) into binned 1D Boundary Fuel Model
-    SURF definitions and contiguous ground VENT patches.
+    SURF definitions and contiguous ground VENT patches (optionally draped over a snapped DTM).
 
     Parameters
     ----------
@@ -574,17 +790,20 @@ def build_litter_bfm_tiles(
         Minimum bulk density threshold to consider a cell active.
     merge_2d : bool
         If True, coalesces contiguous matching spans across both X and Y into rectangular 2D VENTs.
+    terrain_z_snapped : np.ndarray, optional
+        2D snapped terrain elevation grid (ny, nx) in meters. When provided, ground fuel VENTs
+        follow the terrain top surfaces instead of flat z_min.
 
     Returns
     -------
     surfs : list of dict
         List of dicts defining SURF properties (surf_id, bd_val, thickness, moisture, sv_ratio).
     vents : list of dict
-        List of dicts defining VENT bounding boxes [x1, x2, y1, y2, z_min, z_min] and surf_id.
+        List of dicts defining VENT bounding boxes [x1, x2, y1, y2, z_top, z_top] and surf_id.
     """
     ny, nx = litter_2d.shape
     x_min, y_min, z_min = domain_bounds[0], domain_bounds[1], domain_bounds[2]
-    dx, dy, _ = voxel_sizes
+    dx, dy, dz = voxel_sizes
 
     active_mask = litter_2d > min_threshold
     if not np.any(active_mask):
@@ -631,80 +850,47 @@ def build_litter_bfm_tiles(
     x_coords = x_min + np.arange(nx + 1, dtype=float) * dx
     y_coords = y_min + np.arange(ny + 1, dtype=float) * dy
 
+    if terrain_z_snapped is not None:
+        k_terrain = np.maximum(
+            0, np.round((terrain_z_snapped - z_min) / dz).astype(np.int32)
+        )
+    else:
+        k_terrain = np.zeros((ny, nx), dtype=np.int32)
+
+    stride = num_bins + 2
     vents = []
 
     if merge_2d:
-        # 2D scanline rectangle coalescing (merges identical X-spans across contiguous Y-rows)
-        active_rects = {}  # Map (start_i, end_i, b_idx) -> start_j
-
-        for j in range(ny):
-            row = bin_indices[j]
-            current_row_runs = {}
-            i = 0
-            while i < nx:
-                b = row[i]
-                if b == 0:
-                    i += 1
-                    continue
-                start_i = i
-                while i < nx and row[i] == b:
-                    i += 1
-                current_row_runs[(start_i, i, b)] = j
-
-            next_active_rects = {}
-            for key, s_j in active_rects.items():
-                if key in current_row_runs:
-                    next_active_rects[key] = s_j
-                    del current_row_runs[key]
-                else:
-                    s_i, e_i, b = key
-                    vents.append(
-                        {
-                            "xb": [
-                                float(x_coords[s_i]),
-                                float(x_coords[e_i]),
-                                float(y_coords[s_j]),
-                                float(y_coords[j]),
-                                z_min,
-                                z_min,
-                            ],
-                            "surf_id": surf_names[b],
-                        }
-                    )
-
-            next_active_rects.update(current_row_runs)
-            active_rects = next_active_rects
-
-        # Finalize any open rectangles at the end of the raster
-        for (s_i, e_i, b), s_j in active_rects.items():
+        composite_keys = k_terrain * stride + bin_indices
+        rects = _coalesce_2d_rectangles(composite_keys, active_mask, x_coords, y_coords)
+        for x1, x2, y1, y2, comp_key in rects:
+            k_val = comp_key // stride
+            b = comp_key % stride
+            z_top = float(z_min + k_val * dz)
             vents.append(
                 {
-                    "xb": [
-                        float(x_coords[s_i]),
-                        float(x_coords[e_i]),
-                        float(y_coords[s_j]),
-                        float(y_coords[ny]),
-                        z_min,
-                        z_min,
-                    ],
+                    "xb": [x1, x2, y1, y2, z_top, z_top],
                     "surf_id": surf_names[b],
                 }
             )
     else:
         # 1D row merging
         for j in range(ny):
-            row = bin_indices[j]
+            row_b = bin_indices[j]
+            row_k = k_terrain[j]
             y1 = float(y_coords[j])
             y2 = float(y_coords[j + 1])
             i = 0
             while i < nx:
-                b = row[i]
+                b = int(row_b[i])
                 if b == 0:
                     i += 1
                     continue
+                k_val = int(row_k[i])
                 start_i = i
-                while i < nx and row[i] == b:
+                while i < nx and int(row_b[i]) == b and int(row_k[i]) == k_val:
                     i += 1
+                z_top = float(z_min + k_val * dz)
                 vents.append(
                     {
                         "xb": [
@@ -712,8 +898,8 @@ def build_litter_bfm_tiles(
                             float(x_coords[i]),
                             y1,
                             y2,
-                            z_min,
-                            z_min,
+                            z_top,
+                            z_top,
                         ],
                         "surf_id": surf_names[b],
                     }

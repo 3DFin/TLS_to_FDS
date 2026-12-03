@@ -145,10 +145,73 @@ def run_pipeline(
         update_progress(0)
         return
 
+    # Extract optional configuration modules early so DTM bounds align with domain origin
+    env_params = io_utils.safe_get(config, "env_params")
+    ground_fuels = io_utils.safe_get(config, "ground_fuels")
+    output_params = io_utils.safe_get(config, "output_params")
+
     # Coordinate Translation to Origin
     update_progress(30)
     log_callback("Normalizing spatial coordinates to the local origin (0,0,0)...")
-    raw_min, _ = spatial_utils.get_global_min_max(datasets)
+    veg_min, veg_max = spatial_utils.get_global_min_max(datasets)
+    raw_min = veg_min.copy()
+
+    dtm_local = None
+    dtm_path = io_utils.safe_get(ground_fuels, "dtm_path", "")
+    if dtm_path and Path(dtm_path).exists():
+        try:
+            from tls_to_fds import litter_models
+
+            dtm_raw = litter_models.load_dtm(dtm_path)
+            if len(dtm_raw) > 0:
+                veg_w = max(1.0, float(veg_max[0] - veg_min[0]))
+                veg_h = max(1.0, float(veg_max[1] - veg_min[1]))
+
+                in_global_xy = float(
+                    np.mean(
+                        (dtm_raw[:, 0] >= veg_min[0] - 2.0)
+                        & (dtm_raw[:, 0] <= veg_max[0] + 2.0)
+                        & (dtm_raw[:, 1] >= veg_min[1] - 2.0)
+                        & (dtm_raw[:, 1] <= veg_max[1] + 2.0)
+                    )
+                )
+                in_local_xy = float(
+                    np.mean(
+                        (dtm_raw[:, 0] >= -2.0)
+                        & (dtm_raw[:, 0] <= veg_w + 2.0)
+                        & (dtm_raw[:, 1] >= -2.0)
+                        & (dtm_raw[:, 1] <= veg_h + 2.0)
+                    )
+                )
+
+                dtm_z_min = float(np.min(dtm_raw[:, 2]))
+                if in_global_xy >= in_local_xy and in_global_xy > 0.0:
+                    if abs(float(veg_min[2]) - dtm_z_min) <= 100.0:
+                        raw_min[2] = min(float(veg_min[2]), dtm_z_min)
+                        dtm_local = dtm_raw[:, :3] - raw_min
+                    else:
+                        dtm_local = np.column_stack(
+                            [
+                                dtm_raw[:, 0] - raw_min[0],
+                                dtm_raw[:, 1] - raw_min[1],
+                                dtm_raw[:, 2] - dtm_z_min,
+                            ]
+                        )
+                else:
+                    dtm_local = dtm_raw[:, :3].copy()
+                    if dtm_z_min < 0.0:
+                        dtm_local[:, 2] -= dtm_z_min
+
+                log_callback(
+                    f"     [DTM TERRAIN] Loaded {len(dtm_local):,} ground points "
+                    f"(local Z: {np.min(dtm_local[:, 2]):.2f} - {np.max(dtm_local[:, 2]):.2f} m)."
+                )
+        except Exception as e:
+            log_callback(
+                f"     [DTM Warning] Could not load DTM file ({dtm_path}): {e}. Using flat ground at Z=0."
+            )
+            dtm_local = None
+
     translated_datasets = [d - raw_min for d in datasets]
 
     # PROGRESS LOOP 2: Voxelization (30% to 70%)
@@ -241,6 +304,11 @@ def run_pipeline(
 
     # We pull the raw mins/maxs of the translated voxels to build the padding around
     translated_min, translated_max = spatial_utils.get_global_min_max(voxels)
+    if dtm_local is not None and len(dtm_local) > 0:
+        translated_max = translated_max.copy()
+        translated_max[2] = max(
+            float(translated_max[2]), float(np.max(dtm_local[:, 2])) + vox_size
+        )
     domain_params = io_utils.safe_get(config, "domain_params")
 
     # Capture the exact unpadded forest footprint (outer voxel boundaries)
@@ -256,10 +324,20 @@ def run_pipeline(
         translated_min, translated_max, domain_params, vox_size
     )
 
-    # Safely extract the optional FDS configuration modules
-    env_params = io_utils.safe_get(config, "env_params")
-    ground_fuels = io_utils.safe_get(config, "ground_fuels")
-    output_params = io_utils.safe_get(config, "output_params")
+    terrain_z_cont, terrain_z_snap, terrain_obsts = None, None, None
+    if dtm_local is not None and len(dtm_local) > 0:
+        from tls_to_fds import litter_models
+
+        terrain_z_cont, terrain_z_snap = litter_models.interpolate_dtm_to_grid(
+            dtm_local, base_bounds, (vox_size, vox_size, vox_size)
+        )
+        terrain_obsts = litter_models.build_terrain_obstructions(
+            terrain_z_snap, base_bounds, (vox_size, vox_size, vox_size)
+        )
+        log_callback(
+            f"     [DTM TERRAIN] Interpolated surface onto {nx}x{ny} grid "
+            f"({len(terrain_obsts)} coalesced TERRAIN blocks, Z={np.min(terrain_z_snap):.2f}..{np.max(terrain_z_snap):.2f} m)."
+        )
 
     # Dynamic Litter BFM Processing (Model 1 or Model 2)
     litter_active = io_utils.safe_get(ground_fuels, "litter_active", False)
@@ -424,19 +502,33 @@ def run_pipeline(
         props = active_preset.get("Litter", {})
         sv_ratio = props.get("sv_ratio", 6000.0)
 
-        litter_surfs, litter_vents = litter_models.build_litter_bfm_tiles(
-            litter_2d=litter_2d,
-            domain_bounds=base_bounds,
-            voxel_sizes=(vox_size, vox_size, vox_size),
-            litter_depth=litter_depth,
-            litter_moisture=litter_moisture,
-            sv_ratio=sv_ratio,
-            num_bins=num_bins,
-        )
-        elapsed = time.time() - start_time
-        log_callback(
-            f"     [SUCCESS] Discretized dynamic litter into {len(litter_surfs)} BFM classes and {len(litter_vents)} 2D VENT tiles in {elapsed:.2f} seconds."
-        )
+        if "Uniform" in litter_mode:
+            if terrain_z_snap is not None:
+                litter_vents = litter_models.build_terrain_following_vents(
+                    forest_mask_2d,
+                    terrain_z_snap,
+                    base_bounds,
+                    (vox_size, vox_size, vox_size),
+                    surf_id="Synthetic Ground Fuel",
+                )
+                log_callback(
+                    f"     [SUCCESS] Draped Uniform ground fuel across {len(litter_vents)} terrain-following VENT tiles in {time.time() - start_time:.2f} seconds."
+                )
+        else:
+            litter_surfs, litter_vents = litter_models.build_litter_bfm_tiles(
+                litter_2d=litter_2d,
+                domain_bounds=base_bounds,
+                voxel_sizes=(vox_size, vox_size, vox_size),
+                litter_depth=litter_depth,
+                litter_moisture=litter_moisture,
+                sv_ratio=sv_ratio,
+                num_bins=num_bins,
+                terrain_z_snapped=terrain_z_snap,
+            )
+            elapsed = time.time() - start_time
+            log_callback(
+                f"     [SUCCESS] Discretized dynamic litter into {len(litter_surfs)} BFM classes and {len(litter_vents)} 2D VENT tiles in {elapsed:.2f} seconds."
+            )
 
     # Technical File Exports
     update_progress(80)
@@ -465,6 +557,8 @@ def run_pipeline(
         base_voxel=vox_size,
         litter_surfs=litter_surfs,
         litter_vents=litter_vents,
+        terrain_obsts=terrain_obsts,
+        terrain_z_snap=terrain_z_snap,
     )
 
     # PROGRESS LOOP 3: Fortran Exports (85% to 95%)
@@ -541,6 +635,7 @@ def run_pipeline(
             log_callback=log_callback,
             litter_2d=active_litter_2d,
             litter_depth=active_litter_depth,
+            terrain_z=terrain_z_cont,
         )
     except Exception as e:
         log_callback(f"Warning: 3D scene preview generation error: {e}")

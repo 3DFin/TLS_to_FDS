@@ -289,3 +289,117 @@ def test_pipeline_independent_layer_filepaths(tmp_path):
     fds_text = (output_dir / "test_multi_paths.fds").read_text()
     assert "BULK_DENSITY_FILE='canopy.bdf'" in fds_text
     assert "BULK_DENSITY_FILE='shrubs.bdf'" in fds_text
+
+
+def test_pipeline_dtm_terrain_and_html_preview(tmp_path):
+    """Verifies DTM terrain OBST generation, elevated ground fuel/ignition VENTs, and draped HTML surface."""
+    input_dir = tmp_path / "input_dtm"
+    input_dir.mkdir()
+    output_dir = tmp_path / "output_dtm"
+    output_dir.mkdir()
+
+    # Sloped canopy on hillside (UTM-like Z=100..108, X=0..4, Y=0..4)
+    las_path = input_dir / "canopy.las"
+    header = laspy.LasHeader(point_format=2, version="1.2")
+    las = laspy.LasData(header)
+    las.x = np.array([1.0, 2.0, 3.0, 4.0, 2.0])
+    las.y = np.array([1.0, 1.0, 4.0, 4.0, 2.5])
+    las.z = np.array([103.0, 103.0, 107.0, 107.0, 105.0])
+    las.write(las_path)
+
+    # Sloped DTM matching plot coordinates (Z rises from 100.0 at Y=0 to 103.0 at Y=4)
+    gx, gy = np.meshgrid(np.linspace(0.0, 5.0, 6), np.linspace(0.0, 5.0, 6))
+    gz = 100.0 + (gy / 5.0) * 3.0
+    dtm_path = tmp_path / "dtm_slope.las"
+    dtm_header = laspy.LasHeader(point_format=2, version="1.2")
+    dtm_las = laspy.LasData(dtm_header)
+    dtm_las.x = gx.ravel()
+    dtm_las.y = gy.ravel()
+    dtm_las.z = gz.ravel()
+    dtm_las.write(dtm_path)
+
+    tree_map_path = tmp_path / "tree_map.csv"
+    tree_map_path.write_text("x,y\n2.0,2.0\n3.5,3.5\n")
+
+    config = RuntimeConfig(
+        input_directory=str(input_dir),
+        output_directory=str(output_dir),
+        output_filename="test_dtm_slope",
+        preset_name="ponderosa_pine_summer",
+        voxel_size=1.0,
+        fuel_layers=[
+            {
+                "filename": "canopy.las",
+                "semantic_class": "Canopy layer",
+                "bulk_density": 1.2,
+                "moisture_fraction": 0.5,
+                "sv_ratio": 3588.0,
+                "length": 0.10,
+                "drag": 1.2,
+            }
+        ],
+        env_params=EnvParams(
+            sim_time=50.0,
+            wind_dev_time=10.0,
+            wind_dir=0.0,
+            wind_speed=2.0,
+            hrrpua=500.0,
+            track_embers=False,
+            ign_duration=15.0,
+            obukhov=-300.0,
+            z0=0.1,
+            ember_density=60.0,
+            ember_velocity=0.0,
+            ign_pattern="Line: South Edge (y_min)",
+            vent_width=1.0,
+        ),
+        ground_fuels=GroundFuels(
+            litter_active=True,
+            litter_depth=0.05,
+            litter_bd=15.0,
+            litter_moisture=0.1,
+            litter_model_mode="Model 1: Tree Distance",
+            tree_map_path=str(tree_map_path),
+            dtm_path=str(dtm_path),
+            decay_alpha=0.5,
+            min_litter_bd=2.0,
+        ),
+        output_params=OutputParams(
+            hrrpua=False, flame=False, temp=False, wind=False, biomass=False
+        ),
+        domain_params=DomainParams(
+            lateral_pad=2.0, top_pad=4.0, sky_multiplier=2, mpi_x=1, mpi_y=1
+        ),
+    )
+
+    run_pipeline(config)
+
+    fds_text = (output_dir / "test_dtm_slope.fds").read_text()
+    assert "&SURF ID='TERRAIN'" in fds_text
+    assert "SURF_ID='TERRAIN'" in fds_text
+
+    # Verify elevated terrain OBSTs exist above Z=0
+    obst_zs = [
+        float(m.group(1))
+        for m in re.finditer(
+            r"&OBST XB=[^,]+,[^,]+,[^,]+,[^,]+,[^,]+,([^,]+),\s*SURF_ID='TERRAIN'",
+            fds_text,
+        )
+    ]
+    assert obst_zs and max(obst_zs) >= 2.0
+
+    # Verify Litter VENTs follow non-zero terrain Z elevations
+    litter_zs = [
+        float(m.group(1))
+        for m in re.finditer(
+            r"&VENT XB=[^,]+,[^,]+,[^,]+,[^,]+,([^,]+),[^,]+,\s*SURF_ID='Litter_Class_",
+            fds_text,
+        )
+    ]
+    assert litter_zs and max(litter_zs) >= 2.0
+
+    # Verify HTML scene preview exists and drapes terrain elevations (Elevation Z metadata)
+    html_path = output_dir / "fds_scene_preview.html"
+    assert html_path.exists()
+    html_text = html_path.read_text(encoding="utf-8")
+    assert "Elevation Z:" in html_text

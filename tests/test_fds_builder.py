@@ -240,15 +240,15 @@ def test_particle_diagnostics_and_voxel_comments():
     )
     out_str = fds_builder.generate_output_blocks(out_params, bounds, fuel_layers)
     assert (
-        "&DEVC ID='Total_Particles', QUANTITY='TOTAL NUMBER OF PARTICLES' /"
+        "&DEVC ID='Total_Particles', QUANTITY='NUMBER OF PARTICLES', XYZ=0.00,5.00,0.00 /"
         in out_str
     )
     assert (
-        "&DEVC ID='canopy_Particles', QUANTITY='TOTAL NUMBER OF PARTICLES', PART_ID='canopy' /"
+        "&DEVC ID='canopy_Particles', QUANTITY='NUMBER OF PARTICLES', PART_ID='canopy', XYZ=0.00,5.00,0.00 /"
         in out_str
     )
     assert (
-        "&DEVC ID='understory_Particles', QUANTITY='TOTAL NUMBER OF PARTICLES', PART_ID='understory' /"
+        "&DEVC ID='understory_Particles', QUANTITY='NUMBER OF PARTICLES', PART_ID='understory', XYZ=0.00,5.00,0.00 /"
         in out_str
     )
 
@@ -270,18 +270,12 @@ def test_particle_diagnostics_and_voxel_comments():
     )
     assert "! Active Voxels: 12,880" in block_nom
     assert "! Nominal Bulk Density: 1.50 kg/m^3" in block_nom
-    assert (
-        "! Porosity (Void Fraction): 99.70% (Solid rho = 500 kg/m^3)"
-        in block_nom
-    )
+    assert "! Porosity (Void Fraction): 99.70% (Solid rho = 500 kg/m^3)" in block_nom
 
     block_dense = fds_builder.generate_fuel_block(
         fuel_layers[2], active_preset, env_params=None
     )
-    assert (
-        "! Porosity (Void Fraction): 88.00% (Solid rho = 500 kg/m^3)"
-        in block_dense
-    )
+    assert "! Porosity (Void Fraction): 88.00% (Solid rho = 500 kg/m^3)" in block_dense
     assert "WARNING: Low porosity (phi < 0.90, beta > 10%)." in block_dense
 
 
