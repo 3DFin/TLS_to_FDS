@@ -38,6 +38,18 @@ dist/
 TLS_to_FDS Bringing Forest Structure into Fire Simulations.docx
 TLS_to_FDS_Manuscript_COMPAG.docx
 manuscript_draft.md
+Manuscript_*.md
+Two_Stage_Voxelization_Methodology.md
+*.docx
+
+# Publication figures, generation scripts & benchmarks
+/assets/
+assets/
+/benchmark_results/
+benchmark_results/
+benchmark_pipeline.py
+generate_figure*.py
+generate_*_figure*.py
 
 # Generated Images, Rasters & HTML Visualizers
 *.png
@@ -47,6 +59,8 @@ manuscript_draft.md
 *.tiff
 *.asc
 *.html
+*.pdf
+!Documentation.pdf
 
 # Keep repository-bundled UI visualizer assets
 !src/tls_to_fds/fig_fuel_layers_lbls.png
@@ -58,9 +72,7 @@ manuscript_draft.md
 run_command.txt
 *.log
 src/tls_to_fds/implementation_plan.md
-generate_figure.py
 GEMINI.md
-generate_beer_lambert_figure.py
 
 # Work in progress / local notes
 /workinprogress/
