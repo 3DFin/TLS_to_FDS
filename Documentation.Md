@@ -1,8 +1,8 @@
 # TLS_to_FDS: Technical Documentation and User Manual
 
-**Software Version**: 1.1.0  
-**Documentation Version**: 1.1.0  
-**Date**: September 2026  
+**Software Version**: 1.3.0  
+**Documentation Version**: 1.3.0  
+**Date**: December 2026  
 **License**: GNU General Public License v3.0 (GPL-3.0)  
 
 ---
