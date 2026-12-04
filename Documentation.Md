@@ -16,16 +16,16 @@
 
 ## Summary
 
-**TLS_to_FDS** is an open-source software framework and desktop Graphical User Interface (GUI) engineered to convert three-dimensional (3D) Terrestrial Laser Scanning (TLS) point clouds into fully formatted, physics-based Fire Dynamics Simulator (FDS) computational domains.
+**TLS_to_FDS** is an open-source Python framework and desktop Graphical User Interface (GUI) that converts segmented ground-based 3D point clouds (from Terrestrial Laser Scanning or handheld/mobile LiDAR) into ready-to-run computational domains for the **NIST Fire Dynamics Simulator (FDS)**.
 
-Numerical fire spread models such as FDS require spatially explicit, discretized representations of forest fuel beds (voxel matrices) along with thermodynamic, aerodynamic, and environmental boundary parameters. Manual creation of these inputs from raw or semantically classified remote sensing data is technically challenging, time-consuming, and prone to error.
+Numerical fire spread models such as FDS require spatially explicit 3D fuel grids alongside thermal, aerodynamic, and boundary parameters. Preparing these files by hand from remote-sensing data is slow and error-prone.
 
-TLS_to_FDS automates this workflow by providing:
-1. **C-Accelerated Voxelization**: Fast spatial indexing and point-density-driven bulk density scaling.
-2. **Dynamic 1D Boundary Fuel Model (BFM) Litter Discretization**: Two decoupled scientific models (Stem Distance Decay and Canopy Turnover Integration with Gaussian Wind Dispersion) discretized into 1D BFM `&SURF` classes and contiguous 2D ground `&VENT` patch tiles.
-3. **Atmospheric & Firebrand Physics**: Atmosphere and wind field setup, dynamic ignition footprint generation, and Lagrangian ember transport with empirical char/ash material density overrides.
-4. **Automated Multi-Mesh MPI Decomposition**: Parallel domain partitioning, coarse sky mesh placement, and automatic diagnostic output setup (Rate of Spread trackers, multi-height slice planes, and restart checkpoints).
-5. **Vectorized BDF Binary Exporter**: High-performance structured Fortran Binary Data (`.bdf`) file generator.
+TLS_to_FDS automates the workflow by providing:
+1. **C-Accelerated Two-Stage Voxelization**: Fast 1 cm micro-voxelization and resolution-anchored dynamic bulk density scaling, paired with porosity ($\phi$) diagnostics and warnings.
+2. **DTM Terrain & 1D Boundary Fuel Model (BFM) Ground Fuels**: Uniform, Tree-Distance Decay (Model 1), and Canopy Turnover with Gaussian Dispersion (Model 2) ground-fuel models compiled into coalesced 2D `&VENT` tiles (falling back to non-combustible `Bare Soil` when litter is disabled). When a DTM is provided, terrain `&OBST` geometry is generated and ground/ignition `&VENT`s follow the terrain surface.
+3. **Atmospheric, Ignition, and Firebrand Physics**: Monin-Obukhov wind profiles (`L`, `Z_0`, `Z_REF`), plot-snapped ignition geometries, and Lagrangian ember detachment/tracking with empirical char and ash density overrides.
+4. **Automated Multi-Mesh MPI Partitioning & Diagnostics**: Parallel base meshes, coarse sky mesh placement, Rate of Spread trackers, `FIRE ARRIVAL TIME` boundary maps, `NUMBER OF PARTICLES` counters, multi-height slices, and restart checkpoints.
+5. **Vectorized `.bdf` Exporter & 3D HTML Preview**: Zero-copy Fortran Binary Data (`.bdf`) output and standalone interactive Plotly 3D scene previews (`fds_scene_preview.html`).
 
 ---
 
@@ -49,6 +49,7 @@ TLS_to_FDS automates this workflow by providing:
    - [6.2 Rate of Spread (RoS) Tracking](#62-rate-of-spread-ros-tracking)
    - [6.3 Multi-Height Slice Planes](#63-multi-height-slice-planes)
    - [6.4 Simulation Restarts and Output Intervals](#64-simulation-restarts-and-output-intervals)
+   - [6.5 Interactive 3D Pre-Simulation Scene Visualization](#65-interactive-3d-pre-simulation-scene-visualization)
 7. [Computational Performance and Scalability Benchmark](#7-computational-performance-and-scalability-benchmark)
    - [7.1 Empirical Real TLS Dataset and Evaluation Environment](#71-empirical-real-tls-dataset-and-evaluation-environment)
    - [7.2 3D Voxel Scaling & Fortran Binary Streaming](#72-3d-voxel-scaling--fortran-binary-streaming)
@@ -82,19 +83,19 @@ TLS_to_FDS features an intuitive desktop interface built with PySide6 (Qt6). The
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **Input Directory** | `line_input_dir` | *Empty* | Path to the directory containing pre-segmented or unsegmented point cloud files (`.las`, `.laz`, `.ply`, `.xyz`). |
-| **Output Directory** | `line_output_dir` | *Empty* | Destination folder where the master FDS script (`.fds`) and binary Fortran voxel matrices (`.bdf`) are saved. |
-| **Forest Preset** | `combo_preset` | `Ponderosa Pine Summer` | Biome preset selector that automatically populates literature-derived combustion properties (Bulk Density, Moisture, Surface-to-Volume ratio, Element length, Drag) for each semantic vegetation layer. |
+| **Input Directory** | `line_input_dir` | *Empty* | Optional default folder containing segmented `.las` or `.laz` point-cloud files. Individual layers can also be added from any folder via **Add Layer**. |
+| **Output Directory** | `line_output_dir` | *Empty* | Destination folder where the master FDS script (`.fds`), Fortran voxel files (`.bdf`), litter rasters, and HTML preview are saved. |
+| **Forest Preset** | `combo_preset` | `Ponderosa Pine Summer` | Built-in biome preset that populates editable combustion properties (Bulk Density, Moisture, Surface-to-Volume ratio, Element length, Drag) for each vegetation stratum. |
 
 ---
 
 ## 2. Input Files and Point Cloud Processing
 
-TLS_to_FDS ingests 3D point cloud datasets containing spatial coordinates $(X, Y, Z)$ and optional classification values.
+TLS_to_FDS ingests pre-segmented ground-based 3D point clouds in `.las` or `.laz` format (one file per aerial fuel stratum). Optional auxiliary inputs for Model 1 tree maps (`.csv`, `.txt`, `.las`, `.laz`) and Digital Terrain Models (`.las`, `.laz`, `.csv`, `.txt`, `.xyz`, `.asc`, `.obj`) are loaded separately in the Ground Fuels panel.
 
 ### Input Modes
-1. **Pre-Segmented Files**: The input directory contains separate `.las`/`.laz` files corresponding to individual vegetation strata (e.g. `grass.las`, `shrubs.las`, `stems.las`, `canopy.las`).
-2. **UPCOMING: Deep Learning Fallback Segmentation**: For single, unclassified point cloud files, TLS_to_FDS will incorporate an integrated deep learning semantic segmentation plugin (3DFoS; Janvier et al., 2026) based on the Point Transformer V3 architecture *(Wu et al., 2023)*, automatically partitioning raw point clouds into ground, understory, stem, and canopy layers.
+1. **Pre-Segmented Files (Current)**: Separate `.las`/`.laz` files corresponding to individual aerial fuel strata (e.g., `canopy.laz`, `shrubs.laz`, `trunks.laz`), which can be produced externally with tools such as 3DFoS *(Janvier et al., 2026)*.
+2. **Planned — Integrated Semantic Segmentation**: Future versions aim to integrate automated point-cloud segmentation (3DFoS / Point Transformer V3; *Wu et al., 2023*) directly into the workflow.
 
 ---
 
@@ -123,23 +124,24 @@ Individual 3D point cloud strata (**Canopy layer**, **Surface layer**, **Trunks*
 | **Dynamic BD** | `dynamic_bd` | `True` | Toggles 2-stage micro-voxelization dynamic bulk density imputation. Captures the **unevenness in fuel distribution** and spatial **continuity of fuel elements** based on local micro-voxel occupancy ($1\text{ cm}$) while preserving total dry fuel mass. |
 
 #### 2-Stage Voxelization Dynamic Bulk Density Imputation
-To capture intra-canopy foliage clustering, gaps, and crown architecture while eliminating point-density bias from multi-scan coregistration overlaps, beam divergence, and range attenuation, TLS_to_FDS implements an **experimental 2-stage voxelization algorithm**:
+To capture intra-canopy foliage clustering, gaps, and crown structure while reducing point-density bias from scan overlaps, beam divergence, and range attenuation, TLS_to_FDS uses a **two-stage voxelization algorithm**:
 
-1. **Stage 1 (1 cm Micro-Voxelization)**: The raw 3D point cloud of the vegetation layer is pre-voxelized at a fine sub-voxel resolution ($\text{sub\_voxel\_size} = 0.01\text{ m} = 1\text{ cm}$) using C-accelerated spatial hashing (`dendroptimized`). This collapses redundant or overlapping LiDAR returns occurring within the same $1\text{ cm}^3$ spatial volume into a single active micro-voxel center coordinate, decoupling point counts from multi-scan alignment inflation.
-2. **Stage 2 (Simulation Voxelization & Occupancy Count $P_v$)**: The unique 1 cm micro-voxel centers are then voxelized at the target simulation grid resolution ($\Delta x = \text{voxel\_size}$, e.g. $0.25\text{ m}$). The number of occupied 1 cm micro-voxels within simulation voxel $v$ is recorded as $P_v$.
-3. **Stage 3 (Mean Occupancy & Density Correction)**: The mean micro-voxel occupancy across all non-empty simulation voxels in that fuel layer ($N_{fl}$) is computed:
-   $$\bar{P}_{fl} = \frac{1}{N_{fl}} \sum_{v=1}^{N_{fl}} P_v$$
-   The unconstrained voxel bulk density is scaled proportionally:
-   $$\text{BD}_v^{\text{raw}} = \text{BD}_{\text{nominal}} \cdot \left( \frac{P_v}{\bar{P}_{fl}} \right)$$
-4. **Stage 4 (Safety Bounds & Mass Preservation)**: To prevent extreme density spikes from scan artifacts or sparse outliers, safety ratio bounds are applied:
-   $$\text{BD}_v^{\text{clamped}} = \max\left( 0.05 \cdot \text{BD}_{\text{nominal}}, \, \min\left( 4.0 \cdot \text{BD}_{\text{nominal}}, \, \text{BD}_v^{\text{raw}} \right) \right)$$
-   Finally, the bulk density values are re-normalized to guarantee exact preservation of total dry fuel mass ($\sum \text{BD}_v \cdot V_{\text{voxel}} = M_{\text{nominal}}$):
-   $$\text{BD}_v = \text{BD}_v^{\text{clamped}} \cdot \left( \frac{N_{fl} \cdot \text{BD}_{\text{nominal}}}{\sum_{v=1}^{N_{fl}} \text{BD}_v^{\text{clamped}}} \right)$$
-**A dedicated documentation on the theory and implementation of this method can be found here [Two_Stage_Voxelization_Methodology.md](file:///c:/github_repos/TLS_to_FDS/Two_Stage_Voxelization_Methodology.md).**
+1. **Stage 1 (1 cm Micro-Voxelization)**: Each aerial layer's point cloud is pre-voxelized at `sub_voxel_size = 0.01 m` (1 cm) using C-accelerated spatial hashing (`dendroptimized`). Overlapping returns within the same $1\text{ cm}^3$ cube collapse into a single occupied micro-voxel centroid.
+2. **Stage 2 (Simulation Voxelization & Occupancy Count $P_v$)**: Those unique 1 cm centroids are aggregated onto the FDS simulation grid ($\Delta x = \text{voxel\_size}$). The count of occupied 1 cm sub-voxels inside simulation cell $v$ is recorded as $P_v$.
+3. **Stage 3 (Reference-Resolution Anchoring & Scaling)**: Because coarser grids enclose more empty air than finer grids, total target mass is anchored to a reference resolution (`reference_voxel_size = 0.20 m`, where $V_{\text{ref}} = N_{\text{ref}} \cdot \Delta x_{\text{ref}}^3$ and $M_{\text{target}} = V_{\text{ref}} \cdot \text{BD}_{\text{nominal}}$). The resolution-adjusted mean bulk density is $\bar{\rho}_{\text{eff}} = \text{BD}_{\text{nominal}} \cdot (V_{\text{ref}} / V_{\text{active}})$ (equal to $\text{BD}_{\text{nominal}}$ when $\Delta x = 0.20\text{ m}$). Using the layer mean micro-occupancy $\bar{P}_{fl} = \frac{1}{N_{fl}} \sum_{v=1}^{N_{fl}} P_v$, raw per-voxel density is:
+   $$\text{BD}_v^{\text{raw}} = \bar{\rho}_{\text{eff}} \cdot \left( \frac{P_v}{\bar{P}_{fl}} \right)$$
+4. **Stage 4 (Safety Bounds & Mass Preservation)**: Extreme outliers are clamped relative to $\bar{\rho}_{\text{eff}}$:
+   $$\text{BD}_v^{\text{clamped}} = \max\left( 0.05 \cdot \bar{\rho}_{\text{eff}}, \, \min\left( 4.0 \cdot \bar{\rho}_{\text{eff}}, \, \text{BD}_v^{\text{raw}} \right) \right)$$
+   Values are then re-normalized so total dry fuel mass strictly equals $M_{\text{target}}$:
+   $$\text{BD}_v = \text{BD}_v^{\text{clamped}} \cdot \left( \frac{N_{fl} \cdot \bar{\rho}_{\text{eff}}}{\sum_{v=1}^{N_{fl}} \text{BD}_v^{\text{clamped}}} \right)$$
+
+#### Porosity Safeguards & Centered Particle Initialization
+- **Cell-Centered Particles**: Generated `&INIT` blocks default to `CELL_CENTERED=.TRUE.` so each vegetative voxel maps to a single particle locked at its cell center, avoiding floating-point mass splitting across adjacent FDS cells.
+- **Porosity & Packing-Ratio Checks**: For every aerial layer, TLS_to_FDS computes solid packing ratio $\beta = \rho_b / \rho_s$ and void fraction $\phi = 1 - \beta$ ($\rho_s = 500\text{ kg/m}^3$), logs a summary report, and writes audit comments directly into the `.fds` header. Cautionary warnings are raised when $\phi < 0.90$ ($\beta > 10\%$) and critical warnings when $\phi < 0.50$ ($\beta > 50\%$), where FDS subgrid porous-media assumptions begin to break down.
 
 > [!NOTE]
 > **Future Update**:
-> The operational default bounds $[0.05 \cdot \text{BD}_{\text{nominal}}, \, 4.0 \cdot \text{BD}_{\text{nominal}}]$ are hardcoded into the algorithm to maintain CFD numerical stability by avoiding infinitesimal near-zero bulk densities (which waste solver memory and burn instantly without generating meaningful HRR) and eliminating unphysically high localized fuel densities (which would act as artificial heat sinks in FDS). In a future update, these bounds will be replaced with adaptive statistical bounds.
+> The default clamping factors $[0.05, \, 4.0]$ prevent near-zero densities (which waste solver memory) and unphysically dense heat-sink cells. A planned update will offer data-driven statistical bounds alongside physical packing-ratio caps.
 
 #### Vectorized Fortran Binary Data Format (.bdf) Export Architecture
 In FDS, vegetative fuel matrices are read as unformatted Fortran sequential binary streams (`.bdf`). Each file contains:
@@ -174,28 +176,30 @@ The entire per-voxel payload ($48\text{ bytes/voxel}$) is generated in contiguou
 - **Surface Litter Bed**: The upper, un-compacted ground fuel layer consisting of freshly deposited dead plant material, including conifer needles, broadleaf foliage, twigs, small branches ($\le 6\text{ mm}$ diameter), and reproductive structures (cones, seed pods). Litter beds are physically characterized by high porosity, low dry bulk density ($\rho_{\text{litter}} \approx 10 - 25\text{ kg/m}^3$), high surface-to-volume ratio ($S/V \approx 4000 - 9000\text{ m}^{-1}$), and rapid moisture exchange with atmospheric relative humidity.
 - **FUTURE UPDATE: Duff Bed**: The underlying organic layer extending from the base of the litter bed down to mineral soil, composed of partially decomposed (fermentation layer) and highly decomposed (humus layer) organic material. Duff beds are characterized by higher bulk density ($\rho_{\text{duff}} \approx 40 - 150\text{ kg/m}^3$), lower $S/V$ ratio, high mineral ash content, and high water holding capacity.
 
-#### Numerical Representation: 1D Boundary Fuel Model (BFM) Grid Tiles
+#### Numerical Representation: 1D Boundary Fuel Model (BFM) Grid Tiles & DTM Terrain
 Modeling thin surface fuel beds ($h \approx 0.01 - 0.05\text{ m}$) directly in 3D CFD grids ($\Delta z \approx 0.25 - 0.50\text{ m}$) creates severe numerical dilution: assigning a 5 cm litter bed of $15\text{ kg/m}^3$ to a 50 cm voxel reduces effective 3D bulk density tenfold ($\rho_{\text{3D}} = 1.5\text{ kg/m}^3$), causing under-predicted surface flame spread and artificial extinction.
 
-TLS_to_FDS solves this by representing ground fuels as **1D Boundary Fuel Models (BFM)** mapped to 2D `&VENT` surface patches on the ground mesh boundary (`Z = 0`), utilizing multi-layer solid heat conduction and pyrolysis kinetics (`&SURF MATL_ID(1:2, 1)` with `GENERIC VEGETATION` over `SOIL`).
+TLS_to_FDS solves this by representing ground fuels as **1D Boundary Fuel Models (BFM)** mapped to 2D `&VENT` surface patches (`&SURF` with `GENERIC VEGETATION` over `SOIL`).
+- **Flat Ground vs. DTM Terrain**: On flat plots, ground `&VENT`s sit on `Z = 0`. When an optional Digital Terrain Model (DTM) file is supplied, TLS_to_FDS interpolates the elevation surface onto the base mesh, generates coalesced solid `&OBST` terrain blocks (`SURF_ID='TERRAIN'`, `MATL_ID='SOIL'`), and drapes both ground-fuel and ignition `&VENT`s onto the top faces of those terrain blocks.
+- **Bare Soil Fallback**: When **Add Litter Layer** is unchecked, TLS_to_FDS applies a non-combustible `Bare Soil` surface (`MATL_ID='SOIL'`, thickness `0.20 m`) to the ground boundary rather than leaving it as generic `INERT`.
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **Enable Litter Layer** | `check_litter_active` | `False` | Toggles inclusion of a ground litter layer. |
-| **Litter Model Mode** | `combo_litter_mode` | `Uniform` | Chooses between `Uniform` (homogeneous load), `Model 1: Tree Distance` (stem decay), or `Model 2: Canopy Turnover` (vertical integration). |
-| **Litter Depth** | `spin_litter_depth` | `0.05 m` | Physical thickness of the surface litter bed ($h$). *(Ref: Albini, 1976)*. |
-| **Litter Bulk Density** | `spin_litter_bd` | `15.0 kg/m³` | Baseline dry bulk density of the ground fuel bed. |
-| **Litter Moisture** | `spin_litter_moisture` | `0.10` (10%) | Surface fuel moisture fraction. |
-| **Number of Litter Bins** | `spin_num_litter_bins` | `10` | Number of discrete bulk density classes used to bin continuous spatial litter density maps into FDS `&SURF` definitions (`Litter_Class_1` through `Litter_Class_N`) and row-merged `&VENT` patches. |
-| **Tree Map Path** | `line_tree_map` | *Empty* | Path to CSV/TXT file containing $(X, Y)$ stem coordinates for Model 1. |
-| **Radial Decay Rate ($\alpha$)** | `spin_decay_alpha` | `0.5` | Exponential decay coefficient in Model 1: $\rho(r) = \rho_{\text{min}} + (\rho_0 - \rho_{\text{min}}) e^{-\alpha r}$, controlling how rapidly litter density drops with distance $r$ from stems. |
+| **Add Litter Layer** | `check_litter` | `False` | Toggles the 1D BFM ground litter layer. When unchecked, non-combustible `Bare Soil` (`MATL_ID='SOIL'`) is applied to the ground. |
+| **Litter Model Mode** | `combo_litter_model` | `Uniform` | Chooses between `Uniform` (homogeneous load), `Model 1: Tree map and Distance Decay`, or `Model 2: Canopy Turnover and Fall Dispersion`. |
+| **Depth (m)** | `spin_litter_depth` | `0.05 m` | Physical thickness of the surface litter bed ($h$). *(Ref: Albini, 1976)*. |
+| **Bulk Density (kg/m³)** | `spin_litter_bd` | `15.0 kg/m³` | Baseline dry bulk density of the ground fuel bed. |
+| **Moisture** | `spin_litter_moisture` | `0.10` (10%) | Surface fuel moisture fraction (dry-mass basis). |
+| **Density Bins** | `spin_num_litter_bins` | `10` | Number of discrete bulk density classes (`Litter_Class_1` through `Litter_Class_N`) used to bin continuous spatial maps into coalesced `&VENT` patches. |
+| **Tree Map Path** | `line_tree_map_path` | *Empty* | Path to CSV/TXT/LAS/LAZ file containing $(X, Y)$ stem coordinates for Model 1. |
+| **Radial Decay Rate ($\alpha$)** | `spin_decay_alpha` | `0.5` | Exponential decay coefficient in Model 1 controlling how rapidly litter density drops with distance from stems. |
 | **Min Litter Bulk Density** | `spin_min_litter_bd` | `2.0 kg/m³` | Background litter bulk density far from tree trunks in Model 1. |
 | **Canopy Turnover Rate** | `spin_turnover_rate` | `0.20` (20%/yr) | Annual foliage/branch drop fraction shed from overhead canopy in Model 2. *(Ref: Keane, 2015)*. |
 | **Accumulation Time** | `spin_accumulation_years` | `3.0 years` | Years of unburned litter accumulation or time since fire ($t$) in Model 2. |
 | **Decomposition Rate ($k$)** | `spin_decomposition_rate` | `0.15 yr⁻¹` | Annual exponential decomposition decay coefficient ($k$) in Model 2 based on the Olson accumulation model. Prevents infinite accumulation by converging to steady-state carrying capacity $L/k$. *(Ref: Olson, 1963; Barber & Van Lear, 1984; Sánchez-López et al., 2026)*. |
 | **Fire Consumption ($C$)** | `spin_consumption_rate` | `1.0` (100%) | Fraction of available surface litter consumed during prior fire ($0 \le C \le 1$). When $C < 1.0$, accounts for steady-state unburnt residual fuel carry-over from recurring fire return intervals. *(Ref: Sánchez-López et al., 2026)*. |
 | **Dispersion Sigma ($\sigma$)** | `spin_dispersion_sigma` | `1.5 m` | Standard deviation (m) of the isotropic (omni-directional) 2D Gaussian kernel modeling multi-seasonal turbulent wind dispersion of falling canopy foliage. Guarantees mass conservation via normalization. *(Ref: Mell et al., 2026; McDanold et al., 2023 [DUET]; Sánchez-López et al., 2026)*. |
-| **DTM File Path** | `line_dtm_path` | *Empty* | Path to Digital Terrain Model point cloud or raster used for ground surface elevation referencing. |
+| **DTM File Path** | `line_dtm_path` | *Empty* | Optional Digital Terrain Model (`.las`, `.laz`, `.csv`, `.txt`, `.xyz`, `.asc`, `.obj`) used to generate solid `TERRAIN` `&OBST` blocks and drape ground fuel and ignition `&VENT`s (plus the 3D HTML preview) over real elevation. |
 
 #### Scientific Ground Fuel Accumulation Models
 
@@ -203,9 +207,9 @@ TLS_to_FDS solves this by representing ground fuels as **1D Boundary Fuel Models
 Applies a homogeneous bulk density ($\rho_{\text{litter}}$) and thickness ($h$) across the entire forest ground plane. Recommended for open grasslands, shrublands, or uniform plantation stands where spatial litter variations are negligible.
 
 ##### 2. Model 1: Tree Distance Decay Model
-Models localized litter accumulation concentrated around tree trunks due to needle cast, branch fall, and bark shedding. Bulk density $\rho(x,y)$ decays exponentially as a function of Euclidean distance $d_k(x,y) = \sqrt{(x - x_k)^2 + (y - y_k)^2}$ to all tree stem locations $(x_k, y_k)$:
-$$\rho(x,y) = \rho_{\text{min}} + (\rho_0 - \rho_{\text{min}}) \cdot \left[ 1 - \exp\left( -\sum_{k=1}^{N_{\text{stems}}} e^{-\alpha d_k(x,y)} \right) \right]$$
-where $\rho_0$ is the peak nominal litter bulk density near tree stem locations (`spin_litter_bd`, e.g. $15.0\text{ kg/m}^3$), $\rho_{\text{min}}$ is the background inter-stem litter bulk density far from tree trunks (`spin_min_litter_bd`, e.g. $2.0\text{ kg/m}^3$), and $\alpha$ is the radial spatial decay coefficient ($1/\text{m}$).
+Models localized litter accumulation concentrated around tree trunks due to needle cast, branch fall, and bark shedding. Contributions from all tree stem locations $(x_k, y_k)$ decay exponentially with Euclidean distance $d_k(x,y) = \sqrt{(x - x_k)^2 + (y - y_k)^2}$ and are summed and capped at $1.0$:
+$$\rho(x,y) = \rho_{\text{min}} + (\rho_0 - \rho_{\text{min}}) \cdot \min\!\left( 1.0, \, \sum_{k=1}^{N_{\text{stems}}} e^{-\alpha d_k(x,y)} \right)$$
+where $\rho_0$ is the peak nominal litter bulk density near tree stems (`spin_litter_bd`, e.g. $15.0\text{ kg/m}^3$), $\rho_{\text{min}}$ is the background inter-stem litter bulk density far from tree trunks (`spin_min_litter_bd`, e.g. $2.0\text{ kg/m}^3$), and $\alpha$ is the radial spatial decay coefficient ($\text{m}^{-1}$).
 
 ##### 3. Model 2: Canopy Turnover, Annual Decomposition & Fall Dispersion Model
 Calculates spatially explicit litter mass load ($W_{\text{litter}}$, $\text{kg/m}^2$) directly from overhead 3D canopy LiDAR point clouds and process-based ecological accumulation:
@@ -255,8 +259,8 @@ To prevent numerical shocks and ensure realistic fire-atmosphere coupling:
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
 | **Wind Development Time** | `spin_wind_dev` | `25.0 s` | Pre-ignition stabilization period ($t_{\text{dev}}$). Allows atmospheric boundary layer wind profiles to stabilize and traverse the domain before fire ignition commences. *(Ref: Simó-Martí et al., 2026)*. |
-| **Wind Direction** | `spin_wind_dir` | `270º` | Meteorological wind origin direction: 0º (North), 90º (East), 180º (South), 270º (West, flowing East). Controls inflow/outflow mesh vent assignment. |
-| **Wind Speed** | `spin_wind_speed` | `3.0 m/s` | Reference wind speed ($U_{\text{ref}}$) applied at the top of the atmospheric boundary layer or reference anemometer height. |
+| **Wind Direction** | `spin_wind_dir` | `15.0º` | Meteorological wind origin direction: 0º (North), 90º (East), 180º (South), 270º (West, flowing East). |
+| **Wind Speed** | `spin_wind_speed` | `3.0 m/s` | Reference wind speed ($U_{\text{ref}}$) defined at the Monin-Obukhov reference height (`Z_REF`). |
 
 ---
 
@@ -267,21 +271,22 @@ The atmospheric boundary layer (ABL) velocity profile $u(z)$ above the ground an
 $$u(z) = \frac{u_*}{\kappa} \left[ \ln\left( \frac{z + z_0}{z_0} \right) - \psi_m\left( \frac{z}{L} \right) \right]$$
 where $u_*$ is friction velocity, $\kappa = 0.41$ is the von Kármán constant, $z_0$ is aerodynamic roughness length, $L$ is the Obukhov length, and $\psi_m$ is the universal stability correction function.
 
-In neutral atmospheric conditions ($|L| \to \infty$ or $L = -500\text{ m}$), thermal stability effects vanish ($\psi_m = 0$), reducing the formulation to the classic logarithmic law of the wall:
+In neutral atmospheric conditions ($|L| \to \infty$, e.g. $L = -500\text{ m}$), thermal stability effects vanish ($\psi_m = 0$), reducing the formulation to the classic logarithmic law of the wall:
 $$u(z) = \frac{u_*}{\kappa} \ln\left( \frac{z + z_0}{z_0} \right)$$
-This ensures that wind speed drops smoothly to zero at the surface roughness height ($z_0$), preventing numerical pressure shocks at domain boundaries and establishing realistic vertical wind shear before ignition starts.
+This ensures that wind speed drops smoothly toward zero near the ground roughness height ($z_0$), preventing numerical pressure shocks at domain boundaries and establishing realistic vertical wind shear before ignition starts.
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **Obukhov Length ($L$)** | `spin_obukhov` | `-500.0 m` | Characterizes lower atmospheric thermal stability. $L < 0$ denotes unstable convective conditions (strong thermal updrafts); $L > 0$ denotes stable conditions; $-500\text{ m}$ or $\infty$ represents neutral stratification. *(Ref: Monin & Obukhov, 1954; FDS User Guide)*. |
+| **Obukhov Length ($L$)** | `spin_obukhov` | `-350.0 m` | Characterizes lower atmospheric thermal stability. $L < 0$ denotes unstable convective conditions (strong thermal updrafts); $L > 0$ denotes stable conditions; large $|L|$ (e.g. $-500\text{ m}$ or $\infty$) represents neutral stratification. *(Ref: Monin & Obukhov, 1954; FDS User Guide)*. |
 | **Aerodynamic Roughness ($z_0$)** | `spin_z0` | `0.5 m` | Ground roughness length defining the height where logarithmic wind speed drops to zero. Standard Davenport-Wieringa terrain values: `0.03 m` (open grass), `0.25 m` (scattered trees), `0.5 m` (forest stands), `1.0 m` (closed forests). *(Ref: Wieringa, 1992)*. |
+| **Wind Reference Height ($Z_{\text{ref}}$)** | `spin_z_ref` | `10.0 m` | Height above ground at which the specified wind speed (`SPEED`) is referenced in FDS `&WIND` (`Z_REF`). Adjust this when meteorological inputs come from a different anemometer height (e.g., 2 m or 6.1 m). |
 
 ---
 
 ### 4.3 Ignition Boundary Setup
 
 #### Thermal Pyrolysis Initiation & Supported Ignition Geometries
-Ignition is simulated using artificial surface burner vents (`&VENT SURF_ID='IGN FIRE'`) located on the ground (`Z = 0`). The burner emits a specified Heat Release Rate Per Unit Area ($\text{HRRPUA}$, $\text{kW/m}^2$) for a finite duration ($t_{\text{ign}}$), radiating sufficient thermal energy to heat nearby vegetative voxels past their pyrolytic degradation threshold ($\approx 300^\circ\text{C}$).
+Ignition is simulated using artificial surface burner vents (`&VENT SURF_ID='IGN FIRE'`) placed on the ground surface (`Z = 0` on flat terrain, or draped onto the snapped DTM elevation when a DTM is supplied). The burner emits a specified Heat Release Rate Per Unit Area ($\text{HRRPUA}$, $\text{kW/m}^2$) for a finite duration ($t_{\text{ign}}$), radiating sufficient thermal energy to heat nearby vegetative voxels past their pyrolytic degradation threshold ($\approx 300^\circ\text{C}$).
 
 TLS_to_FDS automatically calculates burner coordinates based on the unpadded forest bounding box footprint, supporting 8 standard ignition patterns:
 
@@ -298,28 +303,28 @@ TLS_to_FDS automatically calculates burner coordinates based on the unpadded for
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **HRRPUA** | `spin_hrrpua` | `2500.0 kW/m²` | Heat Release Rate Per Unit Area for the ignition burner. Provides thermal energy required to initiate fuel pyrolysis. *(Ref: Babrauskas, 1984; Mell et al., 2007)*. |
-| **Ignition Duration** | `spin_ign_duration` | `10.0 s` | Time duration the artificial ignition line remains active before shutting off. |
-| **Ignition Vent Width** | `spin_vent_width` | `1.0 m` | Physical width of the ignition vent strip along the domain boundary. |
-| **Ignition Pattern** | `combo_ign_pattern` | `Line: South Edge (y_min)` | Geometric footprint of ignition: 4 edge line fires or 4 corner point burners. Automatically snaps to vegetation outer bounds at $Z = 0$. |
+| **HRRPUA** | `spin_hrrpua` | `534.0 kW/m²` | Heat Release Rate Per Unit Area for the ignition burner. Provides the thermal energy required to initiate fuel pyrolysis. *(Ref: Babrauskas, 1984; Mell et al., 2007)*. |
+| **Ignition Duration** | `spin_ign_duration` | `3.0 s` | Duration the ignition burner stays at peak HRRPUA before ramping down. |
+| **Ignition Vent Width** | `spin_vent_width` | `1.0 m` | Physical width of the ignition vent strip along the forest footprint boundary. |
+| **Ignition Pattern** | `combo_ign_pattern` | `Line: South Edge (y_min)` | Geometric footprint of ignition: 4 edge line fires or 4 corner point burners. Snaps to the vegetation footprint at `Z = 0` (or along the DTM elevation surface). |
 
 ---
 
 ### 4.4 Ember Transport and Firebrand Physics
 
 #### Lagrangian Particle Tracking & Material Density Overrides
-Spotting caused by lofted firebrands is a primary driver of rapid wildfire propagation and crown fire acceleration. When enabled, TLS_to_FDS activates FDS Lagrangian particle tracking (`EMBER_PARTICLE = .TRUE.`):
+Spotting caused by lofted firebrands is a primary driver of rapid wildfire propagation and crown fire acceleration. In FDS, `EMBER_PARTICLE = T` governs ember detachment using the density and velocity thresholds, while `TRACK_EMBERS` controls whether detached embers are tracked through the domain (`T`) or immediately removed upon lofting (`F`). Both threshold controls therefore remain editable regardless of the `Track Embers` toggle:
 
-1. **Char & Ash Density Transitions**: Thermal degradation of vegetative fuel elements  produces char and ash residue. TLS_to_FDS automatically applies empirical material density overrides:
+1. **Char & Ash Density Transitions**: When **Track Embers** is enabled, TLS_to_FDS applies empirical char and ash density overrides in the `&MATL` definitions:
    $$\rho_{\text{char}} = 125.0\text{ kg/m}^3 \quad \text{and} \quad \rho_{\text{ash}} = 5.0\text{ kg/m}^3$$
-   as established in empirical tree burning experiments *(Mell et al., 2026)*.
-2. **Ember Lofting Thresholds**: As vegetation burns and mass is lost, particles meeting the **Ember Density Threshold** ($\rho_{\text{ember}} \le 62.5\text{ kg/m}^3$) are converted into discrete particles. If localized convective plume updrafts exceed the **Ember Velocity Threshold** ($W_{\text{updraft}} \ge W_{\text{threshold}}$), the firebrands break away and are advected downwind by the turbulent flow field.
+   (compared to default non-tracked values of $300.0\text{ kg/m}^3$ and $67.0\text{ kg/m}^3$), as established in empirical tree burning experiments *(Mell et al., 2026)*.
+2. **Ember Lofting Thresholds**: As vegetation burns and mass is lost, particles meeting the **Ember Density Threshold** ($\rho_{\text{ember}} \le 62.5\text{ kg/m}^3$) can detach when local flow velocity exceeds the **Ember Velocity Threshold**. When `TRACK_EMBERS = T`, detached firebrands are advected downwind by the turbulent flow field.
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **Enable Ember Transport** | `check_track_embers` | `False` | Toggles Lagrangian firebrand particle generation. When active, TLS_to_FDS automatically applies empirical char density ($\rho_{\text{char}} = 180\text{ kg/m}^3$) and ash density ($\rho_{\text{ash}} = 50\text{ kg/m}^3$) material overrides. *(Ref: Mell et al., 2026)*. |
-| **Ember Density Threshold** | `spin_ember_density` | `62.5 kg/m³` | Density threshold at which decaying vegetative particles convert into loftable char firebrands. |
-| **Ember Velocity Threshold** | `spin_ember_velocity` | `0.0 m/s` | Critical localized updraft wind velocity required for aerodynamic lifting and firebrand breakaway into the plume flow. *(Ref: Manzello et al., 2008)*. |
+| **Track Embers** | `check_track_embers` | `False` | Controls FDS `TRACK_EMBERS` (whether detached embers are transported downwind or removed immediately). When checked, applies empirical char ($\rho_{\text{char}} = 125.0\text{ kg/m}^3$) and ash ($\rho_{\text{ash}} = 5.0\text{ kg/m}^3$) density overrides. *(Ref: Mell et al., 2026)*. |
+| **Ember Density Threshold** | `spin_ember_density` | `62.5 kg/m³` | Density threshold (`EMBER_DENSITY_THRESHOLD`) at which charring vegetation elements detach as embers. Always editable. |
+| **Ember Velocity Threshold** | `spin_ember_velocity` | `0.0 m/s` | Local flow velocity threshold (`EMBER_VELOCITY_THRESHOLD`) required for firebrand breakaway. Always editable. *(Ref: Manzello et al., 2008)*. |
 
 ---
 
@@ -332,17 +337,19 @@ The **Spatial Settings** module handles computational domain geometry, outer buf
 ### 5.1 Domain Padding and Canopy Enclosure
 
 #### Vertically Nested Multi-Grid Domain
-To prevent artificial CFD boundary constriction
-1. **Lateral Padding ($X, Y$)**: Lateral domain extensions ensure inflow wind profiles stabilize before striking fuel obstacles and outflow plumes exit without artificial pressure feedback.
-2. **Top Sky Mesh ($Z$)**: Plume rise above dense canopies requires vertical clearance. TLS_to_FDS enforces the rule $Z_{\text{max}} \ge 5 \times H_{\text{canopy}}$. To optimize cell counts, a **Vertically Nested Multi-Grid Domain** structure is used: a fine base mesh encloses the vegetation canopy ($\Delta x = \Delta y = \Delta z$), while a coarser sky mesh (e.g., $2\times$ or $3\times$ base cell size) covers the upper atmosphere.
+To avoid artificial boundary effects in the CFD flow field, TLS_to_FDS wraps the vegetation plot inside a padded, vertically nested mesh structure:
+1. **Forest / Fire Core (Green in 3D preview)**: The unpadded footprint of the input vegetation point clouds. Ground litter rasters/vents are clipped to this footprint, and ignition lines or corner burners are placed along its edges.
+2. **Lateral Padding & Base Meshes (Blue in 3D preview)**: Horizontal open-air padding around the forest core ensures inflow wind stabilizes before hitting vegetation and smoke plumes exit without artificial pressure feedback.
+3. **Top Sky Mesh (Gray in 3D preview)**: Plume rise above dense canopies requires vertical clearance (typically $Z_{\text{max}} \ge 5 \times H_{\text{canopy}}$). A coarser upper sky mesh (`Sky_1`, e.g., $2\times$ or $3\times$ base cell size) saves cells while accommodating plume rise.
+
+The embedded **FDS Domain Preview** panel in the Spatial tab updates live as you adjust the left-hand controls, while the modal **Domain Geometry Wizard** (`btn_wizard`) provides interactive sliders for experimenting with cell counts before applying values back to the form.
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **X Domain Padding** | `spin_pad_x` | `10.0 m` | Lateral domain extension along the X axis. |
-| **Y Domain Padding** | `spin_pad_y` | `10.0 m` | Inflow and outflow domain extension along the Y axis. |
-| **Z Sky Padding** | `spin_pad_z` | `20.0 m` | Vertical height of coarse sky mesh placed above the forest canopy. Enforces $Z_{\text{max}} \ge 5 \times H_{\text{canopy}}$ to prevent top boundary flow constriction. *(Ref: McGrattan et al., 2013)*. |
-| **Sky Mesh Multiplier** | `combo_sky_mult` | `2x` | Grid coarsening factor for upper sky mesh (e.g. $2\times \Delta x$). |
-| **Domain Geometry Wizard** | `btn_domain_wizard` | *N/A* | Interactive tool that calculates optimal padding and multi-mesh grid dimensions based on target cell counts. |
+| **Lateral Padding** | `spin_lateral_pad` | `10.0 m` | Horizontal open-air buffer added around the Forest / Fire Core along both X and Y axes. |
+| **Top Padding** | `spin_top_pad` | `20.0 m` | Vertical height of the coarse sky mesh (`Sky_1`) placed above the base domain. *(Ref: McGrattan et al., 2013)*. |
+| **Sky Mesh Coarseness** | `combo_sky_mult` | `2x` | Grid coarsening factor for upper sky mesh (`2x`, `3x`, or `4x` base cell size). |
+| **Domain Geometry Wizard** | `btn_wizard` | *N/A* | Opens the interactive 3D wizard dialog with sliders to optimize padding, sky multiplier, and MPI splits based on total cell counts. |
 
 ---
 
@@ -360,7 +367,7 @@ FDS uses Message Passing Interface (MPI) for domain decomposition, assigning ind
 
 ---
 
-## 6. Output Settings
+## 6. Output Settings & Diagnostics
 
 The **Output Settings** module controls total simulation duration, diagnostic slice planes, boundary heat release rate maps, rate of spread trackers, and simulation restart checkpoints.
 
@@ -377,12 +384,13 @@ Located within the **Output Settings** tab in the GUI, users configure total run
 
 | GUI Parameter | UI Widget | Default Value | Description, Logic & Scientific Basis |
 | :--- | :--- | :--- | :--- |
-| **Total Simulation Time** | `spin_sim_time` | `240.0 s` | Total duration of the fire simulation in seconds (located in the Output Settings tab). |
-| **HRRPUA (Boundary File)** | `check_out_hrrpua` | `True` | Exports 2D ground surface heat release rate maps (`&BNDF`). Essential for calculating Rate of Spread (RoS) and fireline intensity. |
-| **Volumetric HRR (Slice)** | `check_out_flame` | `True` | Exports mid-plane 2D slices of volumetric heat release rate (`&SLCF` HRRPUV) to visualize 3D flame structure and flame height. |
-| **Gas Temperature (Slice)** | `check_out_temp` | `True` | Exports mid-plane 2D gas temperature slices (`&SLCF`). Used for convective plume analysis and crown scorch modeling. |
-| **Wind Velocity (Slice)** | `check_out_wind` | `True` | Exports 2D velocity vector slices (`&SLCF` U, W velocity) to analyze wind-fire coupling and fire-induced indrafts. |
-| **Dry Biomass Tracking** | `check_out_biomass` | `False` | Tracks total dry fuel mass (kg) remaining in each vegetation stratum over time to determine percentage fuel consumption. |
+| **Total Simulation Time** | `spin_sim_time` | `240.0 s` | Fire simulation duration in seconds (added on top of `wind_dev_time` to set FDS `T_END`). |
+| **HRRPUA (Boundary File)** | `check_out_hrrpua` | `True` | Exports 2D ground surface heat release rate maps (`&BNDF QUANTITY='HRRPUA'`). |
+| **Fire Arrival Time (BNDF)** | `check_out_fire_arrival` | `False` | Exports 2D boundary fire arrival time maps (`&BNDF QUANTITY='FIRE ARRIVAL TIME'`) for high-resolution domain-wide fire spread analysis. |
+| **Volumetric HRR (Slice)** | `check_out_flame` | `True` | Exports mid-plane and horizontal slices of volumetric heat release rate (`&SLCF QUANTITY='HRRPUV'`) to visualize 3D flame geometry and flame height. |
+| **Gas Temperature (Slice)** | `check_out_temp` | `True` | Exports mid-plane and horizontal gas temperature slices (`&SLCF QUANTITY='TEMPERATURE'`) for convective plume and crown scorch analysis. |
+| **Wind Velocity (Slice)** | `check_out_wind` | `True` | Exports 2D velocity vector slices (`U-VELOCITY`, `W-VELOCITY`, and horizontal `VELOCITY`) to analyze wind-fire coupling and indrafts. |
+| **Dry Biomass Tracking** | `check_out_biomass` | `False` | Tracks remaining dry fuel mass (`PARTICLE MASS`, `SURFACE DENSITY`) and active particle counts (`NUMBER OF PARTICLES` globally and per stratum) so users can verify initialization against the voxel counts logged in the `.fds` header and track burnout. |
 
 ---
 
@@ -410,30 +418,42 @@ Horizontal slice planes (`&SLCF`) can be requested at multiple vertical elevatio
 
 ---
 
+### 6.4 Simulation Restarts and Output Intervals
+
+Long wildfire runs on HPC clusters can save periodic restart checkpoints (`&DUMP DT_RESTART`) and tune how often FDS writes HRR, device, and particle output files:
+
+| GUI Parameter | UI Widget | Default Value | Description & FDS Mapping |
+| :--- | :--- | :--- | :--- |
+| **Enable Simulation Restarts** | `check_restart_active` | `False` | Writes `DT_RESTART` inside `&DUMP` and `&MISC RESTART=.FALSE. /` so runs can be paused and resumed cleanly. |
+| **Restart Interval** | `spin_dt_restart` | `25.0 s` | Interval in seconds between FDS restart checkpoint files (`DT_RESTART`). |
+| **HRR Output Interval** | `spin_dt_hrr` | `0.1 s` | Sampling interval for global Heat Release Rate CSV output (`DT_HRR`). |
+| **Device Output Interval** | `spin_dt_devc` | `0.1 s` | Sampling interval for `&DEVC` time-series output (`DT_DEVC`). |
+| **Particle Output Interval** | `spin_dt_part` | `0.1 s` | Sampling interval for Lagrangian particle visualization files (`DT_PART`). |
+
+---
+
 ### 6.5 Interactive 3D Pre-Simulation Scene Visualization
 
 #### Pre-Flight Simulation Domain Inspection
-Prior to executing computationally intensive CFD runs, TLS_to_FDS automatically generates an interactive 3D HTML visualization (`fds_scene_preview.html`) in the output destination folder. Built with Plotly 3D graphics, this lightweight, stand-alone file can be opened directly in any modern web browser without third-party plugins.
+Before launching expensive CFD runs, TLS_to_FDS automatically generates an interactive 3D HTML preview (`fds_scene_preview.html`) in the output directory. Built with Plotly 3D graphics, this file opens directly in any modern web browser.
 
 #### Visual Components & Physics Features
 1. **Volumetric Voxel Cubes (`go.Mesh3d`)**:
-   - Voxels are rendered as 3D solid cubic meshes.
-   - Voxel faces are color-mapped using the continuous `YlOrRd` (Yellow-Orange-Red) thermal intensity colormap based on per-voxel bulk density ($\text{kg/m}^3$).
-   - Face-level hover tooltips display exact $(X, Y, Z)$ centroid coordinates, cell dimensions, and bulk density.
+   - Voxels are rendered as 3D solid cubes colored on a continuous `YlOrRd` scale by per-voxel bulk density ($\text{kg/m}^3$).
+   - Hover tooltips display voxel centroid coordinates $(X, Y, Z)$, cell size, and bulk density.
 
-2. **1D BFM Ground Litter Surface Layer**:
-   - The 2D surface litter bed is rendered at $Z = 0$ cropped to the unpadded forest footprint.
-   - Interactive hover tooltips provide position $(X, Y)$, bulk density ($\text{kg/m}^3$), fuel load ($\text{kg/m}^2$), and physical layer depth ($\text{cm}$).
+2. **1D BFM Ground Litter & DTM Surface Layer**:
+   - The 2D ground litter bed is cropped to the unpadded forest footprint and rendered at $Z = 0$ on flat plots, or draped over the interpolated DTM elevation surface when a DTM file is provided.
+   - Hover tooltips show position $(X, Y)$, elevation $Z$, bulk density ($\text{kg/m}^3$), fuel load ($\text{kg/m}^2$), and litter depth ($\text{cm}$).
 
-3. **Tree Stems & Ignition Footprints**:
-   - In Model 1, tree stem coordinates are projected onto the ground plane as distinct 3D markers and coordinate pins.
-   - The selected ignition boundary pattern (South/North/East/West edges, SW/SE/NW/NE corners, or custom spot fire) is rendered as a bright red burner vent polygon at $Z = 0$.
+3. **Ignition Footprint**:
+   - The selected ignition pattern (any of the 4 edge lines or 4 corner burners) is drawn in red along the ground surface (draped over the DTM surface when present). *(In Model 1, tree stem overlays are plotted on the exported 2D `litter_*.png` and `litter_*.tif` maps.)*
 
-4. **3D Inflow Wind Vector Arrows**:
-   - Directional 3D wind velocity vector arrows (`go.Scatter3d`) are placed along the active domain boundary inflow face, visually confirming wind direction (degrees) and velocity magnitude ($U_{\text{ref}}$).
+4. **3D Inflow Wind Vector Arrow**:
+   - A blue 3D wind vector arrow (`go.Scatter3d`) is placed near the domain boundary to confirm wind direction (degrees) and speed ($U_{\text{ref}}$).
 
-5. **Computational Domain & Coarse Sky Mesh Wireframes**:
-   - Outer bounding boxes display the base domain and sky mesh boundaries, allowing visual verification of lateral domain padding and top sky clearance.
+5. **Forest Footprint & Outer Domain Wireframes**:
+   - Inner dashed gray lines mark the unpadded forest footprint, while outer dotted blue lines mark the padded base domain and coarse sky mesh.
 
 ---
 
@@ -447,7 +467,7 @@ To establish a baseline of operational efficiency for scientific and operational
 - **Plot Dimensions**: $40 \times 40\text{ m}^2$ ($1,600\text{ m}^2$).
 - **Species Composition**: Mature *Pinus ponderosa* (Ponderosa pine) overstory with bitterbrush (*Purshia tridentata*) and sagebrush understory.
 - **Input Point Clouds**:
-  - Overstory / ladder fuel stratum (`test_ladder_fuels.laz`): 2,597,582 points.
+  - Canopy fuel stratum (`test_canopy_fuels.laz`): 2,597,582 points.
   - Surface shrub & understory stratum (`test_surface_fuels.laz`): 2,354,064 points.
   - **Total Raw TLS Returns**: **4,951,646 points**.
 - **Combustion Preset**: `ponderosa_pine_summer.json` (literature-derived thermo-physical parameters).
@@ -459,10 +479,6 @@ To establish a baseline of operational efficiency for scientific and operational
   - **Python Environment**: Python 3.13.5, NumPy 2.5.0, SciPy 1.18.0, laspy 2.7.0.
 
 All benchmark trials were executed across $N = 3$ independent runs with high-resolution monotonic timers (`time.perf_counter()`), recording mean and standard deviation.
-
-![Quantitative Computational Efficiency and Scalability Benchmarks](assets/fig_computational_benchmarks.png)
-
-*Figure 7.1: Quantitative computational efficiency and scalability benchmarks of the TLS_to_FDS pipeline evaluated on 4,951,646 raw TLS returns from a 40 x 40 m^2 Pinus ponderosa stand (Sycan Marsh, Oregon). (a) Active 3D voxel count (log scale) and execution time as a function of simulation grid cell resolution Delta x in [0.10, 1.00] m. (b) Fortran unformatted binary stream (.bdf) export time and zero-copy streaming throughput reaching 14.49 million voxels/second (663 MB/s). (c) 1D Boundary Fuel Model (BFM) runtime and generated &VENT ground patch counts across discretization bins N_bins in [2, 100], showing 90.0% to 99.9% vent reduction via adjacent-cell row merging. (d) Computational time Budget (Default settings, Delta x = 0.20 m, total conversion time = 0.703 s).*
 
 ---
 
@@ -490,24 +506,24 @@ CFD simulations in FDS are discretized into 3D grid cells of size $\Delta x$. As
 
 Ground surface fuels are represented in FDS via 2D `&VENT` boundaries. Without optimization, defining individual vents for every surface cell creates enormous `.fds` files that stall the FDS text parser. `TLS_to_FDS` applies continuous density binning ($N_{\text{bins}}$) and horizontal row merging:
 
-| Model Formulation | Bins $N_{\text{bins}}$ | Field Time (ms) | Row Tiling (ms) | Total Model (ms) | Generated `&VENT` Patches | Patch Compression (%) | FDS Deck Size (KB) |
-|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Model 1: Stem Distance Decay** | 2 | 1.12 | 0.90 | 2.02 | 45 | **99.89%** | 4.28 |
-| | 5 | 0.96 | 1.17 | 2.13 | 150 | **99.62%** | 4.28 |
-| | 10 | 0.98 | 1.16 | 2.14 | 328 | **99.18%** | 4.28 |
-| | 20 | 0.96 | 1.40 | 2.36 | 587 | **98.53%** | 4.28 |
-| | 50 | 0.96 | 1.78 | 2.74 | 1,050 | **97.38%** | 4.28 |
-| | 100 | 0.99 | 2.28 | 3.27 | 1,554 | **96.11%** | 4.28 |
-| **Model 2: Canopy Turnover + Wind** | 2 | 8.22 | 1.10 | 9.32 | 136 | **99.66%** | 4.28 |
-| | 5 | 7.74 | 1.36 | 9.10 | 388 | **99.03%** | 4.28 |
-| | 10 | 7.32 | 1.49 | 8.81 | 730 | **98.18%** | 4.28 |
-| | 20 | 6.90 | 2.13 | 9.03 | 1,349 | **96.63%** | 4.28 |
-| | 50 | 6.91 | 3.33 | 10.24 | 2,703 | **93.24%** | 4.28 |
-| | 100 | 7.10 | 4.05 | 11.14 | 4,003 | **89.99%** | 4.28 |
+| Model Formulation | Bins $N_{\text{bins}}$ | Field Time (ms) | Row Tiling (ms) | Total Model (ms) | Generated `&VENT` Patches | Patch Compression (%) |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Model 1: Stem Distance Decay** | 2 | 1.12 | 0.90 | 2.02 | 45 | **99.89%** |
+| | 5 | 0.96 | 1.17 | 2.13 | 150 | **99.62%** |
+| | 10 | 0.98 | 1.16 | 2.14 | 328 | **99.18%** |
+| | 20 | 0.96 | 1.40 | 2.36 | 587 | **98.53%** |
+| | 50 | 0.96 | 1.78 | 2.74 | 1,050 | **97.38%** |
+| | 100 | 0.99 | 2.28 | 3.27 | 1,554 | **96.11%** |
+| **Model 2: Canopy Turnover + Wind** | 2 | 8.22 | 1.10 | 9.32 | 136 | **99.66%** |
+| | 5 | 7.74 | 1.36 | 9.10 | 388 | **99.03%** |
+| | 10 | 7.32 | 1.49 | 8.81 | 730 | **98.18%** |
+| | 20 | 6.90 | 2.13 | 9.03 | 1,349 | **96.63%** |
+| | 50 | 6.91 | 3.33 | 10.24 | 2,703 | **93.24%** |
+| | 100 | 7.10 | 4.05 | 11.14 | 4,003 | **89.99%** |
 
 **Key Observations**:
 - **Execution Speed**: 2D ground litter calculation and vent tiling complete in **$2.0\text{--}3.3\text{ ms}$** for Model 1 and **$8.8\text{--}11.1\text{ ms}$** for Model 2.
-- **Vent Compression**: Row merging eliminates **$90.0\%\text{ to }99.9\%$** of redundant vents across all binning levels. At default settings ($N_{\text{bins}} = 10$), the 40,000 raw cells collapse into only 328 to 730 vent patches, keeping `.fds` deck size below 4.3 KB.
+- **Vent Compression**: Rectangle coalescing eliminates **$90.0\%\text{ to }99.9\%$** of redundant vents across all binning levels. At default settings ($N_{\text{bins}} = 10$), 40,000 raw cells collapse into only 328 to 730 vent patches.
 
 ---
 
@@ -566,38 +582,24 @@ Over **95.9%** of the computational time is spent reading compressed point cloud
 
 ## 9. Appendix A: Forest Biome Presets & Empirical Literature Reference
 
-### IN CONSTRUCTION
-**Please note that these presets are under development and will be updated**
-TLS_to_FDS includes pre-configured, literature-derived combustion property presets for common forest biomes and species.
+TLS_to_FDS ships with built-in JSON fuel presets under `presets/` whose defaults are drawn from wildland fuel literature and the FDS User's Guide. All values remain editable directly in the GUI table or by adding custom `.json` preset files.
 
-### 8.1 Preset Overview
+### 9.1 Built-In Preset Overview
 
-| Biome Preset | Semantic Layer | Bulk Density ($\text{kg/m}^3$) | Moisture ($M_f$) | $S/V$ ($\text{m}^{-1}$) | Length $L$ ($\text{m}$) | Drag ($C_d$) | Embers |
+| Biome Preset (`presets/*.json`) | Semantic Layer | Bulk Density ($\text{kg/m}^3$) | Moisture ($M_f$) | $S/V$ ($\text{m}^{-1}$) | Length $L$ ($\text{m}$) | Drag ($C_d$) | Embers |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Ponderosa Pine (Summer)** | Canopy layer | 0.40 | 1.00 (100%) | 3588 | 0.10 | 1.2 | Yes |
 | | Surface layer | 0.80 | 0.15 (15%) | 8000 | 0.10 | 1.2 | Yes |
 | | Trunks | 10.00 | 1.00 (100%) | 13 | 0.10 | 1.2 | Yes |
 | | Litter | 15.00 | 0.05 (5%) | 6000 | 0.10 | 1.2 | Yes |
-| **Ponderosa Pine (Winter)** | Canopy layer | 0.40 | 1.20 (120%) | 3588 | 0.10 | 1.2 | Yes |
-| | Surface layer | 0.80 | 0.35 (35%) | 8000 | 0.10 | 1.2 | Yes |
-| | Trunks | 10.00 | 1.10 (110%) | 13 | 0.10 | 1.2 | Yes |
-| | Litter | 15.00 | 0.20 (20%) | 6000 | 0.10 | 1.2 | Yes |
-| **European Mixed Forest (Summer)** | Canopy layer | 0.50 | 1.10 (110%) | 4500 | 0.10 | 1.2 | Yes |
-| | Surface layer | 0.70 | 0.20 (20%) | 7500 | 0.10 | 1.2 | Yes |
-| | Trunks | 12.00 | 1.00 (100%) | 13 | 0.10 | 1.2 | Yes |
-| | Litter | 20.00 | 0.12 (12%) | 5500 | 0.10 | 1.2 | Yes |
-| **European Mixed Forest (Winter)** | Canopy layer | 0.30 | 0.80 (80%) | 3000 | 0.10 | 1.2 | Yes |
-| | Surface layer | 0.70 | 0.40 (40%) | 7500 | 0.10 | 1.2 | Yes |
-| | Trunks | 12.00 | 1.10 (110%) | 13 | 0.10 | 1.2 | Yes |
-| | Litter | 20.00 | 0.30 (30%) | 5500 | 0.10 | 1.2 | Yes |
+| **Ponderosa Pine (Winter)** | Canopy layer | 0.40 | 0.90 (90%) | 3588 | 0.10 | 1.2 | Yes |
+| | Surface layer | 0.80 | 0.40 (40%) | 8000 | 0.10 | 1.2 | Yes |
+| | Trunks | 10.00 | 0.90 (90%) | 13 | 0.10 | 1.2 | Yes |
+| | Litter | 15.00 | 0.30 (30%) | 6000 | 0.10 | 1.2 | Yes |
 | **Boreal Forest** | Canopy layer | 0.40 | 0.80 (80%) | 3588 | 0.10 | 1.2 | Yes |
 | | Surface layer | 0.80 | 0.10 (10%) | 8000 | 0.10 | 1.2 | Yes |
 | | Trunks | 10.00 | 0.90 (90%) | 13 | 0.10 | 1.2 | Yes |
 | | Litter | 15.00 | 0.05 (5%) | 6000 | 0.10 | 1.2 | Yes |
-| **Mediterranean Stone Pine (*Pinus pinea*)** | Canopy layer | 0.24 | 1.10 (110%) | 4500 | 0.10 | 1.2 | Yes |
-| | Surface layer | 0.70 | 0.20 (20%) | 7500 | 0.10 | 1.2 | Yes |
-| | Trunks | 12.00 | 1.00 (100%) | 13 | 0.10 | 1.2 | Yes |
-| | Litter | 20.00 | 0.12 (12%) | 5500 | 0.10 | 1.2 | Yes |
 | **Mediterranean Maritime Pine (*Pinus pinaster*)** | Canopy layer | 0.20 | 1.10 (110%) | 6249 | 0.09 | 1.2 | Yes |
 | | Surface layer | 0.70 | 0.20 (20%) | 4850 | 0.006 | 1.2 | Yes |
 | | Trunks | 12.00 | 1.00 (100%) | 13 | 0.10 | 1.2 | Yes |
@@ -605,14 +607,13 @@ TLS_to_FDS includes pre-configured, literature-derived combustion property prese
 | **Mediterranean Aleppo Pine (*Pinus halepensis*)** | Canopy layer | 0.20 | 1.10 (110%) | 4892 | 0.18 | 1.2 | Yes |
 | | Surface layer | 0.70 | 0.20 (20%) | 2755 | 0.0035 | 1.2 | Yes |
 | | Trunks | 12.00 | 1.00 (100%) | 13 | 0.10 | 1.2 | Yes |
-| | Litter | 17.55 | 0.118 (11.8%) | 6249 | 0.10 | 1.2 | Yes |
-| **Blank / Custom** | All Layers | *User-Defined* | *User-Defined* | *User-Defined* | 0.10 | 1.2 | *Configurable* |
+| | Litter | 17.55 | 0.1181 (11.8%) | 6249 | 0.10 | 1.2 | Yes |
+| **Blank / Custom (`blank.json`)** | All Layers | `0.0` (*User-Defined*) | `0.0` (*User-Defined*) | `0.0` (*User-Defined*) | `0.0` | `0.0` | *Configurable* |
 
 ---
 
-### 8.1 Empirical Bulk Density Literature
+### 9.2 Empirical Bulk Density Literature
 
-### IN CONSTRUCTION
 Bulk density values ($\text{kg/m}^3$) reported across the wildfire and forestry literature vary substantially between **canopy bulk densities** ($\text{CBD}$) and **ground fuel beds** ($\rho_{\text{litter}}$, $\rho_{\text{duff}}$, $\rho_{\text{moss}}$):
 
 #### 1. Boreal Forest Ecosystems (*Picea mariana*, *Pinus sylvestris*, *Pinus banksiana*)
@@ -626,16 +627,15 @@ Bulk density values ($\text{kg/m}^3$) reported across the wildfire and forestry 
 - *Canopy Bulk Density*: Ranges from **$0.05\text{ to }0.28\text{ kg/m}^3$**. Dense, unthinned young *E. globulus* plantations in Spain and Portugal average **$0.12\text{ to }0.22\text{ kg/m}^3$**, whereas mature or heavily thinned commercial stands exhibit values between **$0.04\text{ and }0.14\text{ kg/m}^3$** (*Fernandes et al., 2009; Gómez-Vázquez et al., 2013*).
 - *Litter Layer*: Natural forest floor litter (composed of broad leaves, twigs, and decorticating ribbon bark) exhibits a mean bulk density of **$23.6 \pm 10.6\text{ kg/m}^3$** (ranging between **$18.0\text{ and }35.0\text{ kg/m}^3$**) (*Fernandes et al., 2009*).
 
-#### 3. Mediterranean Pine Ecosystems (*Pinus pinea*, *Pinus pinaster*, *Pinus halepensis*
-- *Stone Pine (*Pinus pinea*)*: Characterized by an umbrella-shaped, spreading crown architecture.
+#### 3. Mediterranean Pine Ecosystems (*Pinus pinea*, *Pinus pinaster*, *Pinus halepensis*)
+- **Stone Pine (*Pinus pinea*)**: Characterized by an umbrella-shaped, spreading crown architecture.
   - *Canopy Bulk Density*: **$0.07\text{ to }0.30\text{ kg/m}^3$** (mean regional inventory values across Spain and Greece cluster around **$0.14\text{ to }0.18\text{ kg/m}^3$**) (*Mitsopoulos & Dimitrakopoulos, 2007; Molina et al., 2019*).
-- *Maritime Pine (Pinus pinaster)*: High resin content and long, thick needle cast.
+- **Maritime Pine (*Pinus pinaster*)**: High resin content and long, thick needle cast.
   - *Canopy Bulk Density*: **$0.10\text{ to }0.32\text{ kg/m}^3$** (*Álvarez-González et al., 2010; Ruiz-González et al., 2015*).
   - *Litter Layer*: Needle litter beds typically range between **$15.0\text{ and }30.0\text{ kg/m}^3$**.
-- *Aleppo Pine (Pinus halepensis)*: High canopy flammability with serotinous cone retention.
-  - *Canopy Bulk Density*: **$0.09\text{ to }0.22\text{ kg/m}^3$** (*Mitsopoulos & Dimitrakopoulos, 2007*)
+- **Aleppo Pine (*Pinus halepensis*)**: High canopy flammability with serotinous cone retention.
+  - *Canopy Bulk Density*: **$0.09\text{ to }0.22\text{ kg/m}^3$** (*Mitsopoulos & Dimitrakopoulos, 2007*).
   - *Litter Layer*: Needle litter beds typically range between **$15.0\text{ and }28.0\text{ kg/m}^3$**.
-- **Mediterranean Sclerophyllous Shrub Understory (*Cistus*, *Ulex*, *Erica*)**: -
 
 ---
 
@@ -645,9 +645,10 @@ Upon clicking **Generate FDS Files**, TLS_to_FDS populates the selected output d
 
 | Output File Name | File Format | Purpose & Compatible Software |
 | :--- | :--- | :--- |
-| `<sim_name>.fds` | FDS Input Script (`.fds`) | Master simulation file containing complete mesh, atmospheric boundary, burner, and diagnostic output namelists. Run directly via `fds <sim_name>.fds`. |
-| `<layer_name>.bdf` | Fortran Binary Data (`.bdf`) | C-vectorized unformatted Fortran sequential binary voxel arrays containing $(X, Y, Z)$ centroid coordinates and per-voxel bulk density ($\text{kg/m}^3$). Read automatically by FDS. |
-| `fds_scene_preview.html` | Interactive 3D HTML Preview | Stand-alone 3D Plotly pre-simulation domain visualizer with cubic voxel meshes bulk-density-based colormaps, 3D wind vector arrows, tree stems, and burner footprints. Openable in any web browser. |
+| `<sim_name>.fds` | FDS Input Script (`.fds`) | Master simulation file containing mesh, terrain (`&OBST`), wind, ignition, fuel, and diagnostic namelists with Unix line endings. |
+| `<layer_name>.bdf` | Fortran Binary Data (`.bdf`) | Vectorized unformatted Fortran sequential binary voxel arrays containing $(X, Y, Z)$ centroids and per-voxel bulk density ($\text{kg/m}^3$). Read directly by FDS. |
+| `fds_scene_preview.html` | Interactive 3D HTML Preview | Standalone 3D Plotly pre-simulation domain preview with cubic voxel meshes, bulk-density colormaps, draped ground litter/terrain, wind arrow, and ignition footprint. Openable in any web browser. |
+| `run_command.txt` | Plain Text (`.txt`) | Ready-to-copy `fds_local -p <N> -o 1 <sim_name>.fds` execution command matching the configured MPI process count. |
 | `litter_bulk_density.tif` | GeoTIFF Raster (`.tif`) | Georeferenced 2D spatial raster grid of ground litter bulk density ($\text{kg/m}^3$). Native drag-and-drop support in QGIS, ArcGIS, GDAL, and Python rasterio. |
 | `litter_fuel_load.tif` | GeoTIFF Raster (`.tif`) | Georeferenced 2D spatial raster grid of surface fuel load ($W = \rho_{\text{litter}} \cdot h$, $\text{kg/m}^2$). |
 | `litter_bulk_density.png` | Publication PNG Heatmap | High-resolution 2D visual heatmap showing spatial axes in meters, colormap in $\text{kg/m}^3$, statistical metrics box (mean, min, max, std), and tree stem coordinates (in Model 1). |
