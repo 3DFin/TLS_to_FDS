@@ -117,11 +117,16 @@ TOOLTIPS = {
     <p>This phenomenon depends on the force exerted by the gas flow around the particle.</p>
     <p>FDS uses a velocity threshold as a surrogate to the drag force, since this is more intuitive.</p>""",
     # --- Spatial Domain & MPI Partitioning ---
+    "spin_lateral_pad": "<b>Lateral Domain Padding (m)</b><hr><p>Horizontal open-air buffer added around the green Forest / Fire Core footprint along X and Y so wind develops cleanly before hitting fuels.</p>",
+    "spin_top_pad": "<b>Top Sky Padding (m)</b><hr><p>Height of the coarse upper sky mesh (<code>Sky_1</code>) placed above the canopy to avoid top-boundary reflection.</p>",
+    "combo_sky_mult": "<b>Sky Mesh Coarseness</b><hr><p>Cell-size multiplier for the upper <code>Sky_1</code> mesh relative to the base voxel resolution.</p>",
     "spin_pad_x": "<b>X Domain Padding (m)</b><hr><p>Lateral domain padding added around the vegetation bounding box along the X axis.</p>",
     "spin_pad_y": "<b>Y Domain Padding (m)</b><hr><p>Inflow/outflow domain padding added around the vegetation bounding box along the Y axis.</p>",
     "spin_pad_z": "<b>Z Sky Padding (m)</b><hr><p>Height of coarse sky mesh placed above the forest canopy (enforces Zmax ≥ 5 × Hcanopy to prevent top boundary reflection).</p>",
-    "spin_mpi_x": "<b>MPI X Subdivisions</b><hr><p>Number of parallel MPI domain mesh partitions along the X axis.</p>",
-    "spin_mpi_y": "<b>MPI Y Subdivisions</b><hr><p>Number of parallel MPI domain mesh partitions along the Y axis.</p>",
+    "lbl_mpi_x": "<b>Core MPI Processes (X)</b><hr><p>Number of parallel MPI base meshes along the X axis. Total MPI ranks = (X &times; Y) + 1 sky mesh.</p>",
+    "spin_mpi_x": "<b>MPI X Subdivisions</b><hr><p>Number of parallel MPI domain mesh partitions along the X axis. Total MPI ranks = (X &times; Y) + 1 sky mesh.</p>",
+    "lbl_mpi_y": "<b>Core MPI Processes (Y)</b><hr><p>Number of parallel MPI base meshes along the Y axis. Total MPI ranks = (X &times; Y) + 1 sky mesh.</p>",
+    "spin_mpi_y": "<b>MPI Y Subdivisions</b><hr><p>Number of parallel MPI domain mesh partitions along the Y axis. Total MPI ranks = (X &times; Y) + 1 sky mesh.</p>",
     "btn_domain_wizard": "<b>Domain Geometry Wizard</b><hr><p>Opens an interactive calculator to optimize domain padding and multi-mesh MPI bounds based on total cell counts.</p>",
     # --- Diagnostics & Output Control ---
     "check_out_hrrpua": "<b>HRRPUA (Boundary File)</b><hr><p>Outputs a 2D map of Surface Heat Release Rate (kW/m²) for post-processing Rate of Spread and fireline intensity.</p>",

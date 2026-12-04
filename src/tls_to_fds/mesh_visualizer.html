@@ -157,6 +157,43 @@
             color: #fff;
             font-weight: bold;
         }
+
+        .legend-box {
+            background: rgba(15, 16, 20, 0.8);
+            padding: 8px 10px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            margin-top: 8px;
+            font-size: 11px;
+            color: #ccc;
+            line-height: 1.35;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 7px;
+            margin-bottom: 5px;
+        }
+
+        .legend-item:last-child {
+            margin-bottom: 0;
+        }
+
+        .swatch {
+            width: 10px;
+            height: 10px;
+            border-radius: 2px;
+            flex-shrink: 0;
+            margin-top: 2px;
+        }
+
+        .embedded-note {
+            display: none;
+            font-size: 11px;
+            color: #9e9e9e;
+            margin: -6px 0 8px 0;
+        }
     </style>
 
     <script src="js/three.min.js"></script>
@@ -173,8 +210,10 @@
     <div id="status-banner" class="aligned">Evaluating...</div>
 
     <div id="ui-container">
-        <h2>FDS Domain Wizard</h2>
+        <h2 id="panel-title">FDS Domain Wizard</h2>
+        <div id="embedded-note" class="embedded-note">Synced live with the Domain controls on the left.</div>
 
+        <div id="wizard-sliders">
         <div class="control-group">
             <label>Lateral Padding Input (m) <span id="val-pad" class="val">10</span></label>
             <input type="range" id="slider-pad" min="0" max="200" step="0.5" value="10">
@@ -202,6 +241,7 @@
                 <input type="range" id="slider-mpi-y" min="1" max="8" step="1" value="3" title="MPI Y">
             </div>
         </div>
+        </div>
 
         <div class="math-box">
             <span id="math-forest"><span>Forest Core:</span> <span class="highlight" id="math-forest-val">40.0 m</span></span>
@@ -210,6 +250,21 @@
             <span id="math-actual">Output Width: <span class="highlight">-- m</span></span>
             <hr style="border-color:#333; margin: 6px 0;">
             <span id="math-rem">Correction: <span class="highlight" id="math-rem-text">--</span></span>
+        </div>
+
+        <div class="legend-box">
+            <div class="legend-item">
+                <span class="swatch" style="background:#2e7d32;"></span>
+                <span><b>Forest / Fire Core:</b> Input fuel footprint where ground litter is clipped and ignition is placed.</span>
+            </div>
+            <div class="legend-item">
+                <span class="swatch" style="background:#1565c0;"></span>
+                <span><b>Base Meshes:</b> Padded fine CFD grid split across MPI X &times; Y processes.</span>
+            </div>
+            <div class="legend-item">
+                <span class="swatch" style="background:#757575;"></span>
+                <span><b>Sky Mesh:</b> Coarser upper plume buffer above the canopy.</span>
+            </div>
         </div>
     </div>
 
@@ -416,6 +471,15 @@
 
         // --- INITIALIZE ---
         window.onload = function () {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('embedded') === '1') {
+                const sliders = document.getElementById('wizard-sliders');
+                if (sliders) sliders.style.display = 'none';
+                const title = document.getElementById('panel-title');
+                if (title) title.innerText = 'FDS Domain Preview';
+                const note = document.getElementById('embedded-note');
+                if (note) note.style.display = 'block';
+            }
             updateVisualization();
             animate();
         };

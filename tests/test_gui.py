@@ -73,6 +73,24 @@ def test_gui_ground_fuel_labels_and_tooltips(qapp):
     assert "SURF" in gui.ui.lbl_num_litter_bins.toolTip()
 
 
+def test_gui_domain_tooltips_and_embedded_visualizer(qapp):
+    from pathlib import Path
+
+    gui = TLS_to_FDS_GUI()
+    assert "Forest / Fire Core" in gui.ui.spin_lateral_pad.toolTip()
+    assert "Sky_1" in gui.ui.spin_top_pad.toolTip()
+    assert "MPI" in gui.ui.spin_mpi_x.toolTip()
+
+    html = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "tls_to_fds"
+        / "mesh_visualizer.html"
+    ).read_text(encoding="utf-8")
+    assert "params.get('embedded') === '1'" in html
+    assert "Forest / Fire Core:" in html
+
+
 def test_gui_litter_model_stacked_visibility(qapp):
     gui = TLS_to_FDS_GUI()
     gui.ui.check_litter.setChecked(True)

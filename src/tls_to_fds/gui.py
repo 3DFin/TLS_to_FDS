@@ -441,7 +441,9 @@ class TLS_to_FDS_GUI:
         self.web_view.settings().setAttribute(
             QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True
         )
-        self.web_view.setUrl(QUrl.fromLocalFile(str(html_path)))
+        embedded_url = QUrl.fromLocalFile(str(html_path))
+        embedded_url.setQuery("embedded=1")
+        self.web_view.setUrl(embedded_url)
         layout.addWidget(self.web_view)
 
         # Sync initial parameters once WebEngine loads
