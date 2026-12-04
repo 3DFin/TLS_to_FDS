@@ -49,6 +49,14 @@ def test_gui_ember_thresholds_always_enabled(qapp):
     assert gui.ui.spin_ember_velocity.isEnabled() is True
 
 
+def test_gui_fire_arrival_time_checkbox(qapp):
+    gui = TLS_to_FDS_GUI()
+    assert hasattr(gui.ui, "check_out_fire_arrival")
+    assert gui.ui.check_out_fire_arrival.isChecked() is False
+    gui.ui.check_out_fire_arrival.setChecked(True)
+    assert gui.ui.check_out_fire_arrival.isChecked() is True
+
+
 def test_gui_litter_model_stacked_visibility(qapp):
     gui = TLS_to_FDS_GUI()
     gui.ui.check_litter.setChecked(True)

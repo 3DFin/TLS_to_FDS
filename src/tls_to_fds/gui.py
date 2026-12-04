@@ -226,6 +226,10 @@ class TLS_to_FDS_GUI:
             self.update_litter_model_visibility()
 
         # Runtime Config
+        if hasattr(self.ui, "check_out_fire_arrival"):
+            self.ui.check_out_fire_arrival.setChecked(
+                get_default("output_params", "fire_arrival_time", False)
+            )
         self.ui.spin_voxel_size.setValue(
             get_default("runtime_config", "voxel_size", 0.2)
         )
@@ -995,12 +999,18 @@ class TLS_to_FDS_GUI:
             else "1.0"
         )
 
+        fire_arrival_time = (
+            self.ui.check_out_fire_arrival.isChecked()
+            if hasattr(self.ui, "check_out_fire_arrival")
+            else False
+        )
         output_params = OutputParams(
             hrrpua=self.ui.check_out_hrrpua.isChecked(),
             flame=self.ui.check_out_flame.isChecked(),
             temp=self.ui.check_out_temp.isChecked(),
             wind=self.ui.check_out_wind.isChecked(),
             biomass=self.ui.check_out_biomass.isChecked(),
+            fire_arrival_time=fire_arrival_time,
             restart_active=restart_active,
             dt_restart=dt_restart,
             dt_hrr=dt_hrr,

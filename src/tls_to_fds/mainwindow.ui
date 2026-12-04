@@ -1163,6 +1163,16 @@
            </widget>
           </item>
           <item>
+           <widget class="QCheckBox" name="check_out_fire_arrival">
+            <property name="text">
+             <string>Fire Arrival Time (BNDF Boundary)</string>
+            </property>
+            <property name="checked">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
            <widget class="QCheckBox" name="check_out_biomass">
             <property name="text">
              <string>Dry Biomass (For Consumption / % burnt)</string>

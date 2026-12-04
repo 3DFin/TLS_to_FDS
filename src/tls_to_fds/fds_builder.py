@@ -480,6 +480,9 @@ def generate_output_blocks(
     if safe_get(output_params, "hrrpua"):
         out_str += "&BNDF QUANTITY='HRRPUA' /\n"
 
+    if safe_get(output_params, "fire_arrival_time", False):
+        out_str += "&BNDF QUANTITY='FIRE ARRIVAL TIME' /\n"
+
     # Multi-height Z slices & Y-center slice
     raw_slice_h = safe_get(output_params, "slice_heights", "1.0")
     z_slices = []

@@ -59,6 +59,7 @@ class OutputParams:
     temp: bool
     wind: bool
     biomass: bool
+    fire_arrival_time: bool = False
     restart_active: bool = False
     dt_restart: float = 25.0
     dt_hrr: float = 0.1

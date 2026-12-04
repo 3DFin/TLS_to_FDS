@@ -96,6 +96,7 @@ TOOLTIPS = {
     "btn_domain_wizard": "<b>Domain Geometry Wizard</b><hr><p>Opens an interactive calculator to optimize domain padding and multi-mesh MPI bounds based on total cell counts.</p>",
     # --- Diagnostics & Output Control ---
     "check_out_hrrpua": "<b>HRRPUA (Boundary File)</b><hr><p>Outputs a 2D map of Surface Heat Release Rate (kW/m²) for post-processing Rate of Spread and fireline intensity.</p>",
+    "check_out_fire_arrival": "<b>Fire Arrival Time (Boundary File)</b><hr><p>Adds <code>&amp;BNDF QUANTITY='FIRE ARRIVAL TIME'</code> to record high-resolution fire front arrival times across all ground and boundary surfaces.</p>",
     "check_out_flame": "<b>Volumetric HRR (Slice)</b><hr><p>Outputs mid-plane 2D slices of HRRPUV (kW/m³) to visualize 3D flame volume and flame height.</p>",
     "check_out_temp": "<b>Gas Temperature (Slice)</b><hr><p>Outputs 2D gas temperature slices (°C) for analyzing plume convection and crown scorch height.</p>",
     "check_out_wind": "<b>Wind Velocity (Slice)</b><hr><p>Outputs U/W wind velocity vector slices (m/s) to evaluate wind-fire coupling and fire-induced indrafts.</p>",

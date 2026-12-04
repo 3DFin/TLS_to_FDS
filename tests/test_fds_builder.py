@@ -193,6 +193,32 @@ def test_multi_height_slice_planes():
     assert "&SLCF PBZ=0.50, QUANTITY='VELOCITY'" in slcf_block
 
 
+def test_fire_arrival_time_bndf():
+    bounds = [0.0, 0.0, 0.0, 10.0, 10.0, 5.0]
+    out_off = OutputParams(
+        hrrpua=False,
+        flame=False,
+        temp=False,
+        wind=False,
+        biomass=False,
+        fire_arrival_time=False,
+    )
+    assert "FIRE ARRIVAL TIME" not in fds_builder.generate_output_blocks(
+        out_off, bounds, []
+    )
+
+    out_on = OutputParams(
+        hrrpua=False,
+        flame=False,
+        temp=False,
+        wind=False,
+        biomass=False,
+        fire_arrival_time=True,
+    )
+    block = fds_builder.generate_output_blocks(out_on, bounds, [])
+    assert "&BNDF QUANTITY='FIRE ARRIVAL TIME' /" in block
+
+
 def test_particle_diagnostics_and_voxel_comments():
     active_preset = {
         "Canopy layer": {

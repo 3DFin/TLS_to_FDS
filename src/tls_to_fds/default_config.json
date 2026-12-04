@@ -43,6 +43,7 @@
     "temp": true,
     "wind": true,
     "biomass": false,
+    "fire_arrival_time": false,
     "restart_active": false,
     "dt_restart": 25.0,
     "dt_hrr": 0.1,
