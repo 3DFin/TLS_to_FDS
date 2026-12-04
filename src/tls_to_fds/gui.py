@@ -197,6 +197,8 @@ class TLS_to_FDS_GUI:
         self.ui.spin_vent_width.setValue(get_default("env_params", "vent_width", 1.0))
         self.ui.spin_obukhov.setValue(get_default("env_params", "obukhov", -350.0))
         self.ui.spin_z0.setValue(get_default("env_params", "z0", 0.5))
+        if hasattr(self.ui, "spin_z_ref"):
+            self.ui.spin_z_ref.setValue(get_default("env_params", "z_ref", 10.0))
 
         # Ground Fuels (Litter)
         if hasattr(self.ui, "spin_litter_depth"):
@@ -874,6 +876,9 @@ class TLS_to_FDS_GUI:
             ign_duration=self.ui.spin_ign_duration.value(),
             obukhov=self.ui.spin_obukhov.value(),
             z0=self.ui.spin_z0.value(),
+            z_ref=(
+                self.ui.spin_z_ref.value() if hasattr(self.ui, "spin_z_ref") else 10.0
+            ),
             ember_density=self.ui.spin_ember_density.value(),
             ember_velocity=self.ui.spin_ember_velocity.value(),
             ign_pattern=self.ui.combo_ign_pattern.currentText(),

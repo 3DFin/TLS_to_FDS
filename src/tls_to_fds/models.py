@@ -26,6 +26,7 @@ class EnvParams:
     ign_pattern: str
     vent_width: float
     ros_tracking: bool = False
+    z_ref: float = 10.0
 
 
 @dataclass

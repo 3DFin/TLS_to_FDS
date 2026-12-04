@@ -18,6 +18,7 @@
     "vent_width": 1.0,
     "obukhov": -350.0,
     "z0": 0.5,
+    "z_ref": 10.0,
     "ros_tracking": false
   },
   "ground_fuels": {

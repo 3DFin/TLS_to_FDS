@@ -574,6 +574,7 @@ def assemble_fds_file(
         env_params, "obukhov", get_default("env_params", "obukhov", -350.0)
     )
     z0 = safe_get(env_params, "z0", get_default("env_params", "z0", 0.5))
+    z_ref = safe_get(env_params, "z_ref", get_default("env_params", "z_ref", 10.0))
     hrrpua = safe_get(env_params, "hrrpua", get_default("env_params", "hrrpua", 500.0))
 
     x_min, y_min, z_min, x_max, y_max, _z_max = forest_bounds
@@ -619,7 +620,7 @@ def assemble_fds_file(
 
         file.write("!! ENVIRONMENT & IGNITION\n")
         file.write(
-            f"&WIND SPEED={wind_speed:.2f}, DIRECTION={wind_dir:.2f}, L={obukhov:.2f}, Z_0={z0:.2f} /\n\n"
+            f"&WIND SPEED={wind_speed:.2f}, DIRECTION={wind_dir:.2f}, L={obukhov:.2f}, Z_0={z0:.2f}, Z_REF={z_ref:.2f} /\n\n"
         )
 
         if terrain_obsts:

@@ -57,6 +57,14 @@ def test_gui_fire_arrival_time_checkbox(qapp):
     assert gui.ui.check_out_fire_arrival.isChecked() is True
 
 
+def test_gui_wind_z_ref_spinbox(qapp):
+    gui = TLS_to_FDS_GUI()
+    assert hasattr(gui.ui, "spin_z_ref")
+    assert gui.ui.spin_z_ref.value() == pytest.approx(10.0)
+    gui.ui.spin_z_ref.setValue(2.5)
+    assert gui.ui.spin_z_ref.value() == pytest.approx(2.5)
+
+
 def test_gui_litter_model_stacked_visibility(qapp):
     gui = TLS_to_FDS_GUI()
     gui.ui.check_litter.setChecked(True)

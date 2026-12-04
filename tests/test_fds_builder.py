@@ -219,6 +219,59 @@ def test_fire_arrival_time_bndf():
     assert "&BNDF QUANTITY='FIRE ARRIVAL TIME' /" in block
 
 
+def test_wind_z_ref_in_assembled_fds(tmp_path):
+    preset = {
+        "Canopy layer": {
+            "color": "FOREST GREEN",
+            "moisture_fraction": 0.8,
+            "sv_ratio": 3588.0,
+            "length": 0.10,
+            "drag": 1.2,
+            "ember_particle": "T",
+        }
+    }
+    env = EnvParams(
+        sim_time=60.0,
+        wind_dev_time=10.0,
+        wind_dir=15.0,
+        wind_speed=4.0,
+        hrrpua=500.0,
+        track_embers=False,
+        ign_duration=10.0,
+        obukhov=-350.0,
+        z0=0.5,
+        z_ref=2.0,
+        ember_density=62.5,
+        ember_velocity=0.0,
+        ign_pattern="Line: South Edge (y_min)",
+        vent_width=1.0,
+    )
+    fds_builder.assemble_fds_file(
+        output_dir=tmp_path,
+        sim_name="zref_test",
+        base_bounds=[0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+        sky_bounds=[0.0, 0.0, 10.0, 10.0, 10.0, 20.0],
+        forest_bounds=[2.0, 2.0, 0.0, 8.0, 8.0, 6.0],
+        nx=10,
+        ny=10,
+        nz=10,
+        fuel_layers=[{"filename": "canopy.las", "semantic_class": "Canopy layer"}],
+        active_preset=preset,
+        env_params=env,
+        ground_fuels=None,
+        output_params=None,
+        domain_params=DomainParams(
+            lateral_pad=2.0, top_pad=10.0, sky_multiplier=2, mpi_x=1, mpi_y=1
+        ),
+        base_voxel=1.0,
+    )
+    fds_text = (tmp_path / "zref_test.fds").read_text()
+    assert (
+        "&WIND SPEED=4.00, DIRECTION=15.00, L=-350.00, Z_0=0.50, Z_REF=2.00 /"
+        in fds_text
+    )
+
+
 def test_particle_diagnostics_and_voxel_comments():
     active_preset = {
         "Canopy layer": {

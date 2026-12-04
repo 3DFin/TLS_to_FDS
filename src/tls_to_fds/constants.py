@@ -71,6 +71,17 @@ TOOLTIPS = {
     <li><b>0.5 m:</b> Forest stands / clumps (default)</li>
     <li><b>1.0 m:</b> Closed dense forests</li>
     </ul>""",
+    "spin_z_ref": (
+        "<b>Wind Reference Height (Z<sub>ref</sub>, m)</b><hr>"
+        "<p>Height above ground at which the specified wind speed is defined in the "
+        "Monin-Obukhov atmospheric boundary layer profile (FDS <code>Z_REF</code>, default 10.0 m). "
+        "Adjust this if your anemometer measurements were taken at another height (e.g., 2 m or 6.1 m).</p>"
+    ),
+    "lbl_z_ref": (
+        "<b>Wind Reference Height (Z<sub>ref</sub>, m)</b><hr>"
+        "<p>Height above ground at which the specified wind speed is defined in the "
+        "Monin-Obukhov profile (FDS <code>Z_REF</code>, default 10.0 m).</p>"
+    ),
     "check_track_embers": (
         "<b>Track Embers (<code>TRACK_EMBERS</code>)</b><hr>"
         "<p>Controls whether detached embers are transported through the domain or immediately "
