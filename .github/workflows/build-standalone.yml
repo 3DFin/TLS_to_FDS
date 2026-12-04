@@ -29,7 +29,6 @@ jobs:
             artifact_name: TLS_to_FDS-Windows
             dist_files: |
               dist/TLS_to_FDS_Windows.zip
-              dist/TLS_to_FDS/TLS_to_FDS.exe
           - os: ubuntu-latest
             target_name: Linux
             artifact_name: TLS_to_FDS-Linux
