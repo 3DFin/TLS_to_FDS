@@ -272,6 +272,52 @@ def test_wind_z_ref_in_assembled_fds(tmp_path):
     )
 
 
+def test_bare_soil_ground_when_litter_disabled(tmp_path):
+    preset = {
+        "Canopy layer": {
+            "color": "FOREST GREEN",
+            "moisture_fraction": 0.8,
+            "sv_ratio": 3588.0,
+            "length": 0.10,
+            "drag": 1.2,
+            "ember_particle": "T",
+        }
+    }
+    ground_soil = GroundFuels(
+        litter_active=False,
+        litter_depth=0.05,
+        litter_bd=15.0,
+        litter_moisture=0.1,
+        soil_ground=True,
+    )
+    fds_builder.assemble_fds_file(
+        output_dir=tmp_path,
+        sim_name="bare_soil_test",
+        base_bounds=[0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+        sky_bounds=[0.0, 0.0, 10.0, 10.0, 10.0, 20.0],
+        forest_bounds=[2.0, 2.0, 0.0, 8.0, 8.0, 6.0],
+        nx=10,
+        ny=10,
+        nz=10,
+        fuel_layers=[{"filename": "canopy.las", "semantic_class": "Canopy layer"}],
+        active_preset=preset,
+        env_params=None,
+        ground_fuels=ground_soil,
+        output_params=None,
+        domain_params=DomainParams(
+            lateral_pad=2.0, top_pad=10.0, sky_multiplier=2, mpi_x=1, mpi_y=1
+        ),
+        base_voxel=1.0,
+    )
+    fds_text = (tmp_path / "bare_soil_test.fds").read_text()
+    assert (
+        "&SURF ID='Bare Soil', MATL_ID='SOIL', THICKNESS=0.2000, RGB=139,115,85 /"
+        in fds_text
+    )
+    assert "SURF_ID='Bare Soil' /" in fds_text
+    assert "Synthetic Ground Fuel" not in fds_text
+
+
 def test_particle_diagnostics_and_voxel_comments():
     active_preset = {
         "Canopy layer": {

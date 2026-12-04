@@ -366,14 +366,14 @@
         <widget class="QLabel" name="lbl_layer_bd">
          <property name="geometry">
           <rect>
-           <x>275</x>
+           <x>265</x>
            <y>28</y>
-           <width>101</width>
+           <width>130</width>
            <height>20</height>
           </rect>
          </property>
          <property name="text">
-          <string>Density (kg/m&lt;sup&gt;3&lt;/sup&gt;):</string>
+          <string>Bulk Density (kg/m&lt;sup&gt;3&lt;/sup&gt;):</string>
          </property>
         </widget>
         <widget class="QWidget" name="layoutWidget">
@@ -477,7 +477,7 @@
             <item>
              <widget class="QLabel" name="lbl_num_litter_bins">
               <property name="text">
-               <string>Bins:</string>
+               <string>Density Bins:</string>
               </property>
              </widget>
             </item>

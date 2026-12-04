@@ -65,6 +65,14 @@ def test_gui_wind_z_ref_spinbox(qapp):
     assert gui.ui.spin_z_ref.value() == pytest.approx(2.5)
 
 
+def test_gui_ground_fuel_labels_and_tooltips(qapp):
+    gui = TLS_to_FDS_GUI()
+    assert "Bulk Density" in gui.ui.lbl_layer_bd.text()
+    assert "Density Bins" in gui.ui.lbl_num_litter_bins.text()
+    assert "Bare Soil" in gui.ui.check_litter.toolTip()
+    assert "SURF" in gui.ui.lbl_num_litter_bins.toolTip()
+
+
 def test_gui_litter_model_stacked_visibility(qapp):
     gui = TLS_to_FDS_GUI()
     gui.ui.check_litter.setChecked(True)

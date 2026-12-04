@@ -24,12 +24,30 @@ TOOLTIPS = {
     "spin_voxel_size": "<b>Voxel Size (m)</b><hr><p>Sets the 3D spatial resolution of the computational mesh.</p><ul><li><i>Smaller values</i> = Higher structural detail, but exponentially longer simulation times.</li><li><i>Larger values</i> = Faster simulations, but may homogenize fine fuel structures.</li></ul>",
     "combo_preset": "<b>Forest Preset</b><hr><p>Select a biome to automatically populate default combustion properties (Bulk Density, Moisture, S/V ratio, Particle length, Drag) for the fuel layers.</p>",
     # --- Ground Fuels (Litter / Duff) ---
-    "check_litter_active": "<b>Enable Litter Layer</b><hr><p>Toggles the inclusion of a ground litter layer using a 1D Boundary Fuel Model (BFM) represented via surface <code>&SURF</code> and <code>&VENT</code> tiles.</p>",
+    "check_litter": (
+        "<b>Add Ground Litter Layer (1D Boundary Fuel Model)</b><hr>"
+        "<p>Adds a 2D surface litter/duff fuel bed on the ground boundary (separate from the "
+        "3D LiDAR aerial fuel layers above ground). When unchecked, the ground boundary is "
+        "modeled as non-combustible <b>Bare Soil</b> (<code>MATL_ID='SOIL'</code>).</p>"
+    ),
+    "check_litter_active": (
+        "<b>Add Ground Litter Layer (1D Boundary Fuel Model)</b><hr>"
+        "<p>Adds a 2D surface litter/duff fuel bed on the ground boundary. When unchecked, "
+        "non-combustible Bare Soil (<code>MATL_ID='SOIL'</code>) is applied to the ground.</p>"
+    ),
+    "combo_litter_model": (
+        "<b>Litter Model Mode</b><hr><p>Select how spatial ground litter bulk density is computed:</p>"
+        "<ul><li><b>Uniform:</b> Homogeneous bulk density across the plot floor.</li>"
+        "<li><b>Model 1 (Tree Distance):</b> Exponential decay from stem locations.</li>"
+        "<li><b>Model 2 (Canopy Turnover):</b> Vertical integration of overhead canopy point counts with 2D Gaussian dispersion.</li></ul>"
+    ),
     "combo_litter_mode": "<b>Litter Model Mode</b><hr><p>Select how spatial litter distribution is calculated:</p><ul><li><b>Uniform:</b> Homogeneous load across the domain.</li><li><b>Model 1 (Tree Distance):</b> Exponential decay from stem locations.</li><li><b>Model 2 (Canopy Turnover):</b> Vertical integration of overhead canopy point counts with 2D Gaussian wind dispersion.</li></ul>",
     "spin_litter_depth": "<b>Litter Layer Depth (m)</b><hr><p>Physical thickness of the surface fuel bed (default: 0.05 m).</p>",
-    "spin_litter_bd": "<b>Litter Bulk Density (kg/m³)</b><hr><p>Nominal dry bulk density of the ground litter bed.</p>",
+    "lbl_layer_bd": "<b>Litter Bulk Density (kg/m³)</b><hr><p>Nominal dry bulk density (mass of dry litter per unit bed volume) of the 1D Boundary Fuel Model ground layer.</p>",
+    "spin_litter_bd": "<b>Litter Bulk Density (kg/m³)</b><hr><p>Nominal dry bulk density (mass of dry litter per unit bed volume) of the ground litter bed.</p>",
     "spin_litter_moisture": "<b>Litter Moisture Fraction</b><hr><p>Moisture content of the litter layer as a dry-weight fraction (e.g. 0.10 = 10%).</p>",
-    "spin_num_litter_bins": "<b>Number of Litter Bulk Density Bins</b><hr><p>Number of discrete bulk density classes used to bin continuous spatial litter density maps into FDS <code>&SURF</code> definitions and row-merged <code>&VENT</code> patches.</p>",
+    "lbl_num_litter_bins": "<b>Number of Litter Bulk Density Bins</b><hr><p>Discretizes continuous spatial litter bulk density maps (Model 1 / Model 2) into N discrete FDS <code>&amp;SURF</code> classes (<code>Litter_Class_1..N</code>) so adjacent cells can be merged into compact <code>&amp;VENT</code> tiles.</p>",
+    "spin_num_litter_bins": "<b>Number of Litter Bulk Density Bins</b><hr><p>Discretizes continuous spatial litter bulk density maps (Model 1 / Model 2) into N discrete FDS <code>&amp;SURF</code> classes (<code>Litter_Class_1..N</code>) and coalesced <code>&amp;VENT</code> patches.</p>",
     "line_tree_map": "<b>Tree Map CSV Path</b><hr><p>File path to tree stem coordinates (CSV/TXT with x,y columns) used by Model 1 for distance decay calculations.</p>",
     "spin_decay_alpha": "<b>Radial Decay Rate (α)</b><hr><p>Exponential decay coefficient controlling how rapidly litter density decreases with distance from tree stems in Model 1.</p>",
     "spin_min_litter_bd": "<b>Minimum Litter Bulk Density (kg/m³)</b><hr><p>Baseline background bulk density applied far away from tree stems in Model 1.</p>",

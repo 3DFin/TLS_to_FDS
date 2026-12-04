@@ -49,6 +49,7 @@ class GroundFuels:
     decomposition_rate: float = 0.15
     consumption_rate: float = 1.0
     num_litter_bins: int = 10
+    soil_ground: bool = True
 
 
 @dataclass

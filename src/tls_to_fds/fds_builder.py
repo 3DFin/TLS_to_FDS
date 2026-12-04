@@ -408,6 +408,17 @@ def generate_bbox_vent(base_bounds: list[float]) -> str:
     return vent_str
 
 
+def generate_bare_soil_block(base_bounds: list[float]) -> str:
+    """Generates a non-combustible bare SOIL ground surface when litter is disabled."""
+    x_min, y_min, z_min, x_max, y_max, _z_max = base_bounds
+    return (
+        "!! BARE SOIL GROUND SURFACE (No Synthetic Litter)\n"
+        "&SURF ID='Bare Soil', MATL_ID='SOIL', THICKNESS=0.2000, RGB=139,115,85 /\n"
+        f"&VENT XB={x_min:.2f},{x_max:.2f},{y_min:.2f},{y_max:.2f},{z_min:.2f},{z_min:.2f}, "
+        "SURF_ID='Bare Soil' /\n\n"
+    )
+
+
 def generate_ros_devc_block(forest_bounds: list[float], ign_pattern: str) -> str:
     x_min, y_min, z_min, x_max, y_max, z_max = forest_bounds
     ign_lower = ign_pattern.lower()
@@ -684,6 +695,12 @@ def assemble_fds_file(
                     )
                 else:
                     file.write(generate_bbox_vent(forest_bounds))
+        elif ground_fuels and safe_get(
+            ground_fuels,
+            "soil_ground",
+            get_default("ground_fuels", "soil_ground", True),
+        ):
+            file.write(generate_bare_soil_block(base_bounds))
 
         total_voxels = sum(
             layer.get("voxel_count", 0)
