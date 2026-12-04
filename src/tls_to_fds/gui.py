@@ -138,13 +138,9 @@ class TLS_to_FDS_GUI:
             if widget:
                 widget.setToolTip(tooltip_text)
 
-        # 5. Connect ember and restart checkbox signals directly to spin boxes' enabled state
-        self.ui.check_track_embers.toggled.connect(
-            self.ui.spin_ember_density.setEnabled
-        )
-        self.ui.check_track_embers.toggled.connect(
-            self.ui.spin_ember_velocity.setEnabled
-        )
+        # 5. Connect restart checkbox signals directly to spin boxes' enabled state
+        # Note: Ember density/velocity thresholds remain editable even when TRACK_EMBERS
+        # is unchecked, because FDS still applies them to particle detachment before removal.
         if hasattr(self.ui, "check_restart_active"):
             if hasattr(self.ui, "spin_dt_restart"):
                 self.ui.check_restart_active.toggled.connect(
@@ -156,9 +152,8 @@ class TLS_to_FDS_GUI:
                 )
 
         # 6. Trigger initial control states manually so they start correctly on launch
-        initial_embers = self.ui.check_track_embers.isChecked()
-        self.ui.spin_ember_density.setEnabled(initial_embers)
-        self.ui.spin_ember_velocity.setEnabled(initial_embers)
+        self.ui.spin_ember_density.setEnabled(True)
+        self.ui.spin_ember_velocity.setEnabled(True)
 
         if hasattr(self.ui, "check_restart_active"):
             initial_restart = self.ui.check_restart_active.isChecked()

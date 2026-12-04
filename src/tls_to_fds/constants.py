@@ -71,7 +71,13 @@ TOOLTIPS = {
     <li><b>0.5 m:</b> Forest stands / clumps (default)</li>
     <li><b>1.0 m:</b> Closed dense forests</li>
     </ul>""",
-    "check_track_embers": "<b>Enable Ember Transport</b><hr><p>Activates Lagrangian particle ember generation and automatically applies realistic char (125 kg/m³) and ash (5 kg/m³) density overrides (Mell et al. 2026).</p>",
+    "check_track_embers": (
+        "<b>Track Embers (<code>TRACK_EMBERS</code>)</b><hr>"
+        "<p>Controls whether detached embers are transported through the domain or immediately "
+        "removed upon lofting. Enabling tracking also applies realistic char (125 kg/m³) and ash "
+        "(5 kg/m³) density overrides (Mell et al. 2026). Note: density and velocity detachment "
+        "thresholds still govern ember creation even when tracking is disabled.</p>"
+    ),
     "spin_ember_density": """<b>Ember Density Threshold (kg/m³)</b><hr>
     <p>As a vegetative particle burns and converts to char its density decreases.</p>
     <p>As the wood turns to char its structural integrity diminishes</p>

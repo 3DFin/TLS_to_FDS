@@ -38,6 +38,17 @@ def test_gui_restart_controls_toggle(qapp):
     assert gui.ui.lbl_dt_restart.isEnabled() is True
 
 
+def test_gui_ember_thresholds_always_enabled(qapp):
+    gui = TLS_to_FDS_GUI()
+    gui.ui.check_track_embers.setChecked(False)
+    assert gui.ui.spin_ember_density.isEnabled() is True
+    assert gui.ui.spin_ember_velocity.isEnabled() is True
+
+    gui.ui.check_track_embers.setChecked(True)
+    assert gui.ui.spin_ember_density.isEnabled() is True
+    assert gui.ui.spin_ember_velocity.isEnabled() is True
+
+
 def test_gui_litter_model_stacked_visibility(qapp):
     gui = TLS_to_FDS_GUI()
     gui.ui.check_litter.setChecked(True)
